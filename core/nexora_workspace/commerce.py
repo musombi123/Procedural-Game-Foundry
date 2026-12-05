@@ -46,7 +46,7 @@ class PaymentClaim(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mpesa_receipt: str = Field(min_length=8, max_length=24, pattern=r"^[A-Za-z0-9]+$")
     paid_amount_kes: int = Field(ge=1, le=250000)
-    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+?[0-9]{9,15}$")
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+?[0-9]{9,15}$")
 
 
 class MerchantVerification(BaseModel):
