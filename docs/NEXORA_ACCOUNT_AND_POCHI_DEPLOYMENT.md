@@ -64,11 +64,16 @@ Cloud projects created before the NEXORA account boundary may contain legacy Rev
 - [ ] Provision the private Neon database for NEXORA and set `NEXORA_DATABASE_URL`.
 - [ ] Set `NEXORA_AUTH_REQUIRED=true` on the production API.
 - [ ] Confirm the Pochi line is enrolled and set `NEXORA_POCHI_MERCHANT_NUMBER`.
-- [ ] Set the final four plan prices in `NEXORA_PLAN_PRICES_KES`.
+- [ ] Configure operator-approved export bundle prices in `NEXORA_EXPORT_BUNDLE_PRICES_KES`.
+- [ ] Configure operator-approved optional service prices in `NEXORA_ADVANCED_SERVICE_PRICES_KES`.
+- [ ] Keep `NEXORA_EXPORT_CREDIT_COSTS` unset for the default one-credit-per-export policy, or configure the approved platform costs.
 - [ ] Generate and privately store `NEXORA_PAYMENT_VERIFICATION_SECRET`.
 - [ ] Confirm CORS includes the exact production NEXORA entry origin.
 - [ ] Register a test NEXORA account, sign in/out, and verify that a second account cannot see the first account's projects.
-- [ ] Test a low-value incoming Pochi payment, reconcile the real statement entry, and verify the entitlement only after matching the receipt.
+- [ ] Test export-bundle and optional-service checkout, reconcile a real low-value Pochi receipt, and verify that only the matching purchase is activated.
+- [ ] Verify project creation, editing and Basic Creator Flow work without an active subscription or export-credit balance.
+
+See [NEXORA export bundles and optional services](NEXORA_EXPORT_BUNDLES_AND_OPTIONAL_SERVICES.md) for the current commerce model and complete release checklist.
 
 
 ## Frontend ownership and public path
