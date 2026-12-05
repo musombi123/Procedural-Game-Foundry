@@ -50,6 +50,9 @@ def test_worker_creates_manifest_and_moves_analysis_to_review(tmp_path, monkeypa
     current = store.load().stages[0]
     assert current.state == StageState.REVIEW
     assert current.output["keyframe_count"] == 1
+    assert not video.exists()
+    assert store.load().source_video["retained_locally"] is False
+    assert "storage_key" not in store.load().source_video
 
 def test_scene_fallback_is_bounded(monkeypatch, tmp_path):
     monkeypatch.setattr(worker.shutil, "which", lambda name: "/usr/bin/ffmpeg")
@@ -62,7 +65,7 @@ def test_analysis_run_endpoint_queues_job_and_completes(tmp_path, monkeypatch):
     import services.api.main as api
     from fastapi.testclient import TestClient
     monkeypatch.setattr(api, "manager", api.ProjectManager(tmp_path))
-    monkeypatch.setattr(api, "analyze_project", lambda folder: {"keyframes": [{"index": 1}]})
+    monkeypatch.setattr(api, "analyze_project", lambda folder, checkpoint=None: {"keyframes": [{"index": 1}]})
     client = TestClient(api.app)
     project = client.post("/api/projects", json={"name": "Worker API"}).json()
     pid = project["id"]
