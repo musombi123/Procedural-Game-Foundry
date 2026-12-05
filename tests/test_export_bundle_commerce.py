@@ -13,6 +13,7 @@ from core.nexora_workspace.desktop_factory import validate_monetization_manifest
 @pytest.fixture
 def local_commerce(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("NEXORA_DATABASE_URL", raising=False)
+    monkeypatch.setattr(commerce, "_local_agent_mode", lambda: False)
     monkeypatch.delenv("RENDER", raising=False)
     monkeypatch.delenv("NEXORA_ENV", raising=False)
     monkeypatch.setenv("NEXORA_COMMERCE_DIR", str(tmp_path / "commerce"))
