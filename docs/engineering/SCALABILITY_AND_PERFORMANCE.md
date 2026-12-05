@@ -32,7 +32,7 @@ Keep that total below the Neon project's connection limit. Prefer Neon pooled co
 
 For production scale, the cloud deployment should:
 
-1. Run multiple stateless API replicas behind the platform load balancer; keep uploads and finished artifacts out of the API process.
+1. Run multiple stateless API replicas behind the platform load balancer; use `/health` for liveness and `/ready` for database-aware readiness; keep uploads and finished artifacts out of the API process.
 2. Use the dedicated NEXORA PostgreSQL database, pooled connections, indexes, transaction-safe idempotency and automated backups.
 3. Put static frontend files and finished Web-game bundles behind a CDN/object store. Keep APK/AAB and desktop artifacts in object storage with checksum, owner, platform, version and immutable release metadata.
 4. Apply edge/WAF rate limits to login, registration, receipt claims, payment verification and expensive metadata endpoints. Rate limits must be shared across replicas; an in-memory per-process counter is not a production-wide limiter.
