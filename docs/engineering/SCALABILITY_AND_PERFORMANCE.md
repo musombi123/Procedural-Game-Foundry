@@ -17,6 +17,7 @@ This is a product boundary, not just a deployment optimization. Adding cloud API
 - Initialize identity and commerce schemas once per process, not on each account or billing request. PostgreSQL advisory transaction locks serialize first-time schema setup across API replicas.
 - Add indexes for common commerce account/status and account/ledger history reads.
 - Replace the workspace API's process-wide write lock with per-project locks. Writes to one project remain serialized; independent projects can progress concurrently.
+- Bound simultaneous local production jobs with `NEXORA_MAX_ACTIVE_LOCAL_JOBS` (default 2, allowed 1–8). Excess work receives HTTP 429 with a stable capacity error instead of launching another CPU/RAM-heavy process.
 
 ### Database connection budget
 
@@ -60,6 +61,6 @@ The code changes above improve database and local write contention; they do **no
 - staging load tests at the expected peak and burst profile;
 - production connection-budget configuration for the actual Render worker count and Neon plan;
 - external monitoring and alerting;
-- creator-device job admission limits and cancellation/recovery stress tests.
+- creator-device job admission limit tuning and cancellation/recovery stress tests.
 
 NEXORA's local-first compute model means a creator's machine remains its own capacity boundary. The cloud can scale account and delivery traffic independently without claiming that one local computer can process every creator's build.
