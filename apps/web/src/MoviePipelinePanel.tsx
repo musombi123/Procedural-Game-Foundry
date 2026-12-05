@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { localAgentFetch } from "./localAgentFetch";
-import StoryBuilderPanel from "./StoryBuilderPanel";
-import PlayerAvatarBuilder from "./PlayerAvatarBuilder";
-import EnvironmentBuilder from "./EnvironmentBuilder";
-import ActorsPropsBuilder from "./ActorsPropsBuilder";
-import AudioFoundry from "./AudioFoundry";
-import GameplayFoundry from "./GameplayFoundry";
-import AssemblyFoundry from "./AssemblyFoundry";
+const StoryBuilderPanel = lazy(() => import("./StoryBuilderPanel"));
+const PlayerAvatarBuilder = lazy(() => import("./PlayerAvatarBuilder"));
+const EnvironmentBuilder = lazy(() => import("./EnvironmentBuilder"));
+const ActorsPropsBuilder = lazy(() => import("./ActorsPropsBuilder"));
+const AudioFoundry = lazy(() => import("./AudioFoundry"));
+const GameplayFoundry = lazy(() => import("./GameplayFoundry"));
+const AssemblyFoundry = lazy(() => import("./AssemblyFoundry"));
 
 type StageState = "LOCKED" | "READY" | "RUNNING" | "REVIEW" | "APPROVED" | "FAILED";
 type Stage = { stage: string; state: StageState; revision: number; progress: number; summary: string; output: Record<string, unknown>; error?: string | null };
@@ -23,6 +23,7 @@ export default function MoviePipelinePanel({ projectId, api }: Props) {
   const [rights, setRights] = useState([false, false, false, false]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Loading production pipeline…");
+  const [activeJob, setActiveJob] = useState<any>(null);
   const refresh = useCallback(async () => {
     try {
       const response = await localAgentFetch(api + "/api/projects/" + projectId + "/movie-pipeline");
@@ -33,6 +34,35 @@ export default function MoviePipelinePanel({ projectId, api }: Props) {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Pipeline unavailable"); }
   }, [api, projectId]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!activeJob?.id || ["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"].includes(activeJob.state)) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const response = await localAgentFetch(api + "/api/jobs/" + activeJob.id);
+        if (!response.ok) return;
+        const job = await response.json();
+        if (!alive) return;
+        setActiveJob(job);
+        setMessage(job.progress + "% · " + job.message);
+        if (["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"].includes(job.state)) {
+          if (job.state === "COMPLETED") await refresh();
+          setMessage(job.error || job.message);
+        }
+      } catch { /* keep the last known local job state during brief reconnects */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1800);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [activeJob?.id, activeJob?.state, api, refresh]);
+  async function controlJob(action: "pause" | "resume" | "cancel") {
+    if (!activeJob?.id) return;
+    const response = await localAgentFetch(api + "/api/jobs/" + activeJob.id + "/" + action, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.detail || "Job action failed"); return; }
+    setActiveJob(data);
+    setMessage(data.message);
+  }
   async function create() {
     setBusy(true);
     try {
@@ -64,20 +94,8 @@ export default function MoviePipelinePanel({ projectId, api }: Props) {
       const response = await localAgentFetch(api + "/api/projects/" + projectId + "/movie-pipeline/stages/analysis/run", { method: "POST" });
       const queued = await response.json();
       if (!response.ok) throw new Error(queued.detail ?? "Could not start media analysis");
-      setMessage("Local media analysis running · extracting metadata and keyframes…");
-      for (let attempt = 0; attempt < 240; attempt++) {
-        await new Promise(resolve => window.setTimeout(resolve, 1500));
-        const jobResponse = await localAgentFetch(api + "/api/jobs/" + queued.id);
-        if (!jobResponse.ok) throw new Error("Could not read media analysis job status");
-        const job = await jobResponse.json();
-        if (job.state === "COMPLETED") {
-          await refresh();
-          setMessage(job.message ?? "Media analysis ready for creator review");
-          return;
-        }
-        if (job.state === "FAILED") throw new Error(job.error ?? "Media analysis failed");
-      }
-      setMessage("Analysis is still running in the background. Refresh this panel to inspect the stage state.");
+      setActiveJob(queued);
+      setMessage("Media analysis queued on this computer. You can leave this screen; the Local Agent keeps the job record.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Media analysis failed"); await refresh(); }
     finally { setBusy(false); }
   }
@@ -93,10 +111,17 @@ export default function MoviePipelinePanel({ projectId, api }: Props) {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Stage update failed"); }
     finally { setBusy(false); }
   }
-  return <section data-tour="pipeline" style={{ marginTop: 24, padding: 22, border: "1px solid #2c3b50", borderRadius: 16, background: "#101a29", color: "#e8eef7" }}>
+  return <Suspense fallback={<div style={{ padding: 18, color: "#a9b8c9" }}>Loading production tools…</div>}><section data-tour="pipeline" style={{ marginTop: 24, padding: 22, border: "1px solid #2c3b50", borderRadius: 16, background: "#101a29", color: "#e8eef7" }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
       <div><small style={{ color: "#91a9c4", letterSpacing: 1.2 }}>NEW PRODUCTION WORKFLOW</small><h2 style={{ margin: "6px 0" }}>Movie → playable game</h2><p style={{ margin: 0, color: "#a9b8c9" }}>One player portrait + your story, an optional movie clip, or both. Seven review-gated stages.</p></div>
-      <span style={{ fontSize: 12, color: "#9fb5ca" }}>LOCAL-FIRST · NO PAID APIs</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, color: "#9fb5ca" }}>LOCAL-FIRST · NO PAID APIs</span>
+        {activeJob && !["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"].includes(activeJob.state) && <>
+          <span style={{ fontSize: 11, color: "#c5d4e4" }}>{activeJob.progress}% · {activeJob.state}</span>
+          {activeJob.state === "PAUSED" ? <button onClick={() => void controlJob("resume")}>Resume</button> : <button onClick={() => void controlJob("pause")}>Pause</button>}
+          <button onClick={() => void controlJob("cancel")}>Cancel</button>
+        </>}
+      </div>
     </div>
     {pipeline && <div className="project-checklist" aria-label="Project progress checklist">
       {[
@@ -139,5 +164,5 @@ export default function MoviePipelinePanel({ projectId, api }: Props) {
       <p style={{ margin: "6px 0 0", color: "#e3c58b", fontSize: 13 }}>Media worker: FFmpeg / FFprobe analysis runs locally when installed. The full-body portrait is required; a movie clip is optional in story-first mode. All assets are generated by deterministic local tools, without AI models.</p>
     </div>}
     <p aria-live="polite" style={{ margin: "14px 0 0", color: "#9fb0c4", fontSize: 12 }}>{message}</p>
-  </section>;
+  </section></Suspense>;;
 }
