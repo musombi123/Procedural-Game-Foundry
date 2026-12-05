@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 import json
 import re
-from threading import RLock
+from threading import Event, RLock
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -209,7 +209,6 @@ class JobRegistry:
             if not job.updated_at:
                 job.updated_at = _now()
             self._jobs[job.id] = job
-            from threading import Event
             self._pause_events.setdefault(job.id, Event()).set()
             self._cancel_events.setdefault(job.id, Event())
             self._persist_locked(job)
@@ -243,7 +242,7 @@ class JobRegistry:
             job = self._jobs.get(jid)
             if not job or job.state not in {JobState.QUEUED, JobState.RUNNING}:
                 raise ValueError("Only queued or running jobs can be paused.")
-            self._pause_events.setdefault(jid, __import__("threading").Event()).clear()
+            self._pause_events.setdefault(jid, Event()).clear()
             job.state = JobState.PAUSED
             job.message = "Pause requested · waiting for the next safe checkpoint"
             job.updated_at = _now()
@@ -277,7 +276,6 @@ class JobRegistry:
 
     def checkpoint(self, jid: str) -> None:
         from threading import Event
-        import time
         with self._lock:
             pause = self._pause_events.setdefault(jid, Event())
             cancel = self._cancel_events.setdefault(jid, Event())
