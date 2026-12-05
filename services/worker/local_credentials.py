@@ -166,7 +166,7 @@ def android_signing_status(folder: Path) -> dict[str, Any]:
     path = Path(str(android.get("keystore_path") or ""))
     return {
         "configured": bool(android.get("configured") and path.is_file()),
-        "keystore_path": str(path) if path.is_file() else None,
+        "keystore_filename": path.name if path.is_file() else None,
         "key_alias": str(android.get("key_alias") or ""),
         "credential_storage": "operating_system_vault",
         "password_exposed": False,
@@ -182,6 +182,10 @@ def delete_android_signing_credentials(folder: Path, owner_id: str, project_id: 
     config = folder / ".nexora" / "publishing.json"
     try:
         metadata = json.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+        android = metadata.get("android", {})
+        keystore_path = Path(str(android.get("keystore_path") or ""))
+        if keystore_path.is_file():
+            keystore_path.unlink(missing_ok=True)
         metadata.pop("android", None)
         if metadata:
             temporary = config.with_suffix(".json.tmp")
