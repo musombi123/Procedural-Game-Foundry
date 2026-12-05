@@ -432,18 +432,15 @@ def _get_entitlement(manager: Any, user_id: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")).get("entitlements",{}).get(user_id)
 
 def _assert_entitled(manager: Any, user_id: str, plan_id: str) -> dict:
-    entitlement=_get_entitlement(manager,user_id)
-    if not entitlement or entitlement.get("status")!="active":
-        raise HTTPException(402,"Choose a Creator Flow plan and complete Pochi payment verification before starting paid generation.")
-    if entitlement.get("expires_at") and datetime.fromisoformat(entitlement["expires_at"])<datetime.now(timezone.utc):
-        raise HTTPException(402,"Your Creator Flow plan has expired. Renew to continue.")
-    current=entitlement["plan"]
-    order=list(PLANS).index(current)
-    required=list(PLANS).index(plan_id)
-    if order<required:
-        raise HTTPException(402,f"Your active {PLANS[current]['name']} plan does not cover the {PLANS[plan_id]['name']} workload.")
-    return entitlement
+    """Legacy Creator Flow plan names are capacity presets, not subscriptions.
 
+    Projects, edits, scene generation and playtesting do not expire with a
+    purchase. Export credits are reserved separately by the platform-export
+    job route. Optional advanced integrations use their own subscription.
+    """
+    if plan_id not in PLANS:
+        raise HTTPException(422, "Choose a supported Creator Flow capacity preset.")
+    return {"status": "included", "plan": plan_id, "billing_model": "export_bundle"}
 def _assert_project(folder: Path, request: Request, manager: Any) -> tuple[str,Any]:
     try: definition=manager.load(folder.name)
     except FileNotFoundError: raise HTTPException(404,"Project not found.")
@@ -1027,11 +1024,8 @@ def register_creator_workflow_routes(app: Any, manager: Any, jobs: Any) -> None:
         except FileNotFoundError: raise HTTPException(404,"Project not found.")
         user,_=_assert_project(folder,request,manager)
         check=_validate_plan(payload)
-        entitlement=_get_entitlement(manager,user)
-        if entitlement and entitlement.get("status")=="active":
-            if list(PLANS).index(entitlement["plan"])<list(PLANS).index(payload.plan):
-                raise HTTPException(402,"Your active plan is below the selected workflow plan.")
-        # Saving a design document is allowed before payment; generation is not.
+        entitlement={"status":"included","billing_model":"export_bundle"}
+        # Creator Flow design and generation are included; exports use credits separately.
         saved=_save_workflow(folder,payload)
         return {"workflow":saved.model_dump(mode="json"),"plan_check":check,"entitlement":entitlement,"copyright_notice":_copyright_notice(payload)}
 
