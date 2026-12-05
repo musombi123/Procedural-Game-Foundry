@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
 from core.nexora_workspace import commerce
 from core.nexora_workspace.creator_workflow import CreatorWorkflowDocument, _assert_entitled, _validate_plan
-from core.nexora_workspace.desktop_factory import validate_monetization_manifest
+from core.nexora_workspace.desktop_factory import validate_monetization_manifest, get_android_release_signing_environment
 
 
 @pytest.fixture
@@ -165,3 +166,35 @@ def test_platform_game_class_is_validated_independently_of_capacity():
     )
     with pytest.raises(HTTPException, match="Desktop games must use the PC"):
         _validate_plan(document)
+
+
+def test_android_signing_helper_rejects_paths_outside_private_credential_directory(tmp_path, monkeypatch):
+    import sys
+
+    project_id = "game-project-1"
+    owner_id = "creator-1"
+    agent_root = tmp_path / "agent-data"
+    project = tmp_path / "project"
+    metadata_dir = project / ".nexora"
+    metadata_dir.mkdir(parents=True)
+    arbitrary_file = tmp_path / "private-key.jks"
+    arbitrary_file.write_bytes(b"not-a-real-keystore")
+    (metadata_dir / "publishing.json").write_text(
+        __import__("json").dumps({
+            "android_signing": {
+                "configured": True,
+                "keystore_path": str(arbitrary_file),
+                "key_alias": "release",
+            }
+        }),
+        encoding="utf-8",
+    )
+    fake_keyring = SimpleNamespace(
+        get_keyring=lambda: SimpleNamespace(priority=1),
+        get_password=lambda *args: "not-used",
+    )
+    monkeypatch.setitem(sys.modules, "keyring", fake_keyring)
+    monkeypatch.setenv("NEXORA_LOCAL_AGENT_DATA", str(agent_root))
+
+    assert get_android_release_signing_environment(project, owner_id, project_id) is None
+    assert arbitrary_file.exists()
