@@ -143,7 +143,7 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
         raise ValueError("Enable in-app purchases before defining player subscription products.")
 
     return {
-        "schema_version": "1.1",
+        "schema_version": "1.0",
         "addons": addons,
         "ads": {
             "provider": provider, "app_id": app_id, "android_unit_id": android_unit,
