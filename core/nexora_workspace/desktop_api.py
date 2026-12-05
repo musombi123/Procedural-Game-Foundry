@@ -531,6 +531,36 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             _atomic_json(game_folder / "nexora_monetization.json", manifest)
         return {"saved": True, "manifest": manifest, "runtime_manifest_written": game_folder.is_dir(), "execution": "configuration_only"}
 
+    @router.get("/api/v1/desktop/projects/{pid}/publishing")
+    def get_project_publishing(pid: str, request: FastAPIRequest):
+        folder, _, _ = _project(manager, pid, request)
+        path = folder / ".nexora" / "publishing.json"
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(500, "The local publishing settings are unreadable.") from exc
+        targets = settings.get("targets", ["android", "web", "windows"])
+        return {"targets": targets if isinstance(targets, list) else ["android", "web", "windows"], "store_submission": "manual_publisher_handoff"}
+
+    @router.put("/api/v1/desktop/projects/{pid}/publishing")
+    def save_project_publishing(pid: str, payload: dict, request: FastAPIRequest):
+        folder, _, _ = _project(manager, pid, request)
+        targets = payload.get("targets")
+        allowed = {"android", "web", "windows", "linux"}
+        if not isinstance(targets, list) or not targets or len(targets) > len(allowed) or any(not isinstance(item, str) or item not in allowed for item in targets):
+            raise HTTPException(422, "Choose one or more supported release platforms: Android, Web, Windows or Linux.")
+        if len(set(targets)) != len(targets):
+            raise HTTPException(422, "Release platforms must not contain duplicates.")
+        path = folder / ".nexora" / "publishing.json"
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError, TypeError):
+            settings = {}
+        settings["targets"] = targets
+        settings["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _atomic_json(path, settings)
+        return {"saved": True, "targets": targets, "store_submission": "manual_publisher_handoff"}
+
     @router.get("/api/v1/desktop/projects/{pid}/credentials/android-signing")
     def get_android_signing_credentials(pid: str, request: FastAPIRequest):
         folder, _, owner_id = _project(manager, pid, request)
