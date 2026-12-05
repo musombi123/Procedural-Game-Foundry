@@ -1,0 +1,13 @@
+/* NEXORA dashboard navigation and local-first workflow */
+.quick-path{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;color:#aabbd5;font-size:10px}
+.quick-path span{display:inline-flex;align-items:center;gap:7px}
+.quick-path b{display:grid;place-items:center;width:22px;height:22px;border:1px solid #49668c;border-radius:7px;color:#a8c6ff;font:9px "DM Mono",monospace}
+.production-page{display:grid;gap:14px;margin-top:20px;min-width:0}
+.production-page-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:21px;border:1px solid #2a405f;border-radius:14px;background:linear-gradient(115deg,#101e33,#132941)}
+.production-page-heading h2{margin:8px 0 5px;font-size:clamp(21px,2.5vw,29px);letter-spacing:-.7px;color:#e7efff}
+.production-page-heading p{margin:0;color:#96a8c3;font-size:11px;line-height:1.7}
+.production-page-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.local-first-note{padding:12px 14px;border:1px solid #294765;border-left:3px solid #79a9ee;border-radius:9px;background:#101f32;color:#a8bad5;font-size:10px;line-height:1.7}
+.local-first-note b{color:#c9ddff}
+@media(max-width:780px){.quick-path{gap:8px 12px}.production-page-heading{flex-direction:column}.production-page-actions{width:100%;justify-content:flex-start}.production-page-actions .button{flex:1}}
+@media(max-width:440px){.quick-path{display:grid;grid-template-columns:1fr 1fr}.production-page-actions{display:grid;grid-template-columns:1fr}.production-page-actions .button{width:100%}}
