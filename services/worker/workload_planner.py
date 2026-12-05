@@ -38,7 +38,7 @@ POLICIES: dict[str, dict[str, Any]] = {
         "label": "High-resolution 3D rendering and large scene compilation",
         "local": {"cpu": 8, "ram_total": 24, "ram_available": 10, "disk": 40, "tools": ("blender", "godot")},
         "server": {"cpu": 8, "ram_total": 32, "ram_available": 12, "disk": 40, "tools": ("blender", "godot")},
-        "remote_preferred": True,
+        "remote_preferred": False,
     },
     "image_to_3d": {
         "label": "GPU image-to-3D reconstruction",
@@ -134,23 +134,16 @@ def plan_execution(
         "measured": {},
     }
 
-    if local["ready"] and not policy["remote_preferred"]:
+    # NEXORA is creator-device-first by policy. Managed capacity may be
+    # reported for diagnostics, but project workloads are never moved to it.
+    if local["ready"]:
         location = "creator_device"
         decision = "run_locally"
-        reason = "The creator computer has sufficient measured CPU, RAM, storage and tools. Keep this workload local."
-    elif server["ready"]:
-        location = "managed_server"
-        decision = "managed_server_candidate"
-        reason = "The creator computer is not a safe fit or this workload is marked for managed compute. The managed worker has the required tools and capacity."
-    elif local["ready"]:
-        location = "creator_device"
-        decision = "run_locally"
-        reason = "The managed worker cannot satisfy this workload, but the creator computer can. Keep it local."
+        reason = "The creator computer meets the measured requirements. Keep all project processing local."
     else:
         location = "unavailable"
         decision = "wait_for_capacity"
-        reason = "Neither the creator computer nor the configured managed worker meets this workload's requirements."
-
+        reason = "This workload exceeds the creator computer's safe capacity. Choose a lighter preset, close other applications, free local storage or upgrade the device. NEXORA will not upload project data to managed compute."
     return {
         "workload": workload,
         "label": policy["label"],
@@ -159,8 +152,8 @@ def plan_execution(
         "reason": reason,
         "local": local,
         "managed_server": server,
-        "requires_remote_project_transfer": location == "managed_server",
-        "requires_remote_upload_confirmation": location == "managed_server",
+        "requires_remote_project_transfer": False,
+        "requires_remote_upload_confirmation": False,
         "job_submission_enabled": False,
-        "note": "This is a placement preflight only. It does not upload project files or start a production job.",
+        "note": "Creator-device-only placement preflight. Managed capacity is informational and is never selected for project processing.",
     }
