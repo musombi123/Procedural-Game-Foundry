@@ -15,7 +15,8 @@ import struct
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
 from typing import Any, Literal
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -36,7 +37,20 @@ from services.worker.workload_guard import require_device_profile
 from core.nexora_workspace.commerce import reserve_export_credit, settle_export_credit
 from core.nexora_workspace.desktop_factory import get_android_release_signing_environment
 
-_WRITE_LOCK = RLock()
+# Serialize writes within one project without blocking unrelated creator projects.
+_PROJECT_LOCKS: WeakValueDictionary[str, RLock] = WeakValueDictionary()
+_PROJECT_LOCKS_GUARD = Lock()
+
+
+def _project_lock(folder: Path) -> RLock:
+    key = str(Path(folder).resolve())
+    with _PROJECT_LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = RLock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
+
 TEMPLATES = [
     {"id":"sci_fi_crate","name":"Neon Cargo Crate","category":"Props","kind":"crate","description":"Modular industrial cargo container","default_scale":1.0},
     {"id":"signal_beacon","name":"Signal Beacon","category":"Props","kind":"beacon","description":"Glowing navigation and objective marker","default_scale":1.0},
@@ -259,7 +273,7 @@ def _load_state(folder: Path, definition: Any) -> dict:
     }
 
 def _write_state(folder: Path, state: dict) -> dict:
-    with _WRITE_LOCK:
+    with _project_lock(folder):
         previous = {}
         path = _state_path(folder)
         if path.is_file():
@@ -917,7 +931,7 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
             "updatedAt":_utc(),
         }
         path = folder / "tasks.json"
-        with _WRITE_LOCK:
+        with _project_lock(folder):
             try:
                 records = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
             except (OSError,ValueError):
@@ -944,7 +958,7 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
         if not title:
             raise HTTPException(422,"Task title is required.")
         path = folder / "tasks.json"
-        with _WRITE_LOCK:
+        with _project_lock(folder):
             try:
                 records = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
             except (OSError,ValueError):
@@ -981,7 +995,7 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
             raise HTTPException(400,str(exc)) from exc
         _assert_owner(folder,request)
         path = folder / "tasks.json"
-        with _WRITE_LOCK:
+        with _project_lock(folder):
             try:
                 records = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
             except (OSError,ValueError):
