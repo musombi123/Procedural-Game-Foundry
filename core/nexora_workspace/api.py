@@ -1321,40 +1321,73 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
 
     @router.get("/api/v1/workspace/jobs/{job_id}/artifacts")
     def get_workspace_job_artifacts(job_id: str, request: Request):
-        _owner=_owner_id(request)
-        for definition in manager.list():
-            folder=manager.path_for(definition.id)
-            metadata=folder/"workspace_jobs"/f"{job_id}.owner.json"
-            if not metadata.is_file(): continue
-            try: record=json.loads(metadata.read_text(encoding="utf-8"))
-            except (OSError,ValueError): continue
-            if record.get("user_id")!=_owner: continue
-            artifact_file=folder/"workspace_jobs"/f"{job_id}.json"
-            data=json.loads(artifact_file.read_text(encoding="utf-8")) if artifact_file.is_file() else {"artifacts":[]}
-            artifacts=[]
-            for item in data.get("artifacts",[]):
-                artifacts.append({**item,"download_url":f"/api/v1/workspace/jobs/{job_id}/artifacts/{item['id']}/download"})
-            return {"artifacts":artifacts}
-        raise HTTPException(404,"Production job not found.")
+        owner = _owner_id(request)
+        job = jobs.get(job_id) if hasattr(jobs, "get") else None
+        if not job:
+            raise HTTPException(404, "Production job not found.")
+        folder = manager.path_for(job.project_id)
+        metadata = folder / "workspace_jobs" / f"{job_id}.owner.json"
+        if not metadata.is_file():
+            raise HTTPException(404, "Production job not found.")
+        try:
+            record = json.loads(metadata.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise HTTPException(404, "Production job not found.")
+        if str(record.get("user_id") or "") != str(owner):
+            raise HTTPException(404, "Production job not found.")
+        artifact_file = folder / "workspace_jobs" / f"{job_id}.json"
+        try:
+            data = json.loads(artifact_file.read_text(encoding="utf-8")) if artifact_file.is_file() else {"artifacts": []}
+        except (OSError, ValueError):
+            raise HTTPException(500, "Production job artifact metadata is unreadable.")
+        artifacts = []
+        for item in data.get("artifacts", []):
+            if isinstance(item, dict) and item.get("id"):
+                artifacts.append({
+                    **item,
+                    "download_url": f"/api/v1/workspace/jobs/{job_id}/artifacts/{item['id']}/download",
+                })
+        return {"artifacts": artifacts}
 
     @router.get("/api/v1/workspace/jobs/{job_id}/artifacts/{artifact_id}/download")
     def download_workspace_job_artifact(job_id: str, artifact_id: str, request: Request):
-        owner=_owner_id(request)
-        for definition in manager.list():
-            folder=manager.path_for(definition.id)
-            metadata=folder/"workspace_jobs"/f"{job_id}.owner.json"
-            if not metadata.is_file(): continue
-            try: record=json.loads(metadata.read_text(encoding="utf-8"))
-            except (OSError,ValueError): continue
-            if record.get("user_id")!=owner: continue
-            artifact_file=folder/"workspace_jobs"/f"{job_id}.json"
-            if not artifact_file.is_file(): continue
-            data=json.loads(artifact_file.read_text(encoding="utf-8"))
-            item=next((value for value in data.get("artifacts",[]) if value.get("id")==artifact_id),None)
-            if not item: raise HTTPException(404,"Artifact not found.")
-            path=(folder/Path(item["path"])).resolve()
-            if folder.resolve() not in path.parents or not path.is_file(): raise HTTPException(404,"Artifact file not found.")
-            return FileResponse(path,media_type=item.get("content_type") or "application/octet-stream",filename=item["filename"])
-        raise HTTPException(404,"Production job not found.")
+        owner = _owner_id(request)
+        job = jobs.get(job_id) if hasattr(jobs, "get") else None
+        if not job:
+            raise HTTPException(404, "Production job not found.")
+        folder = manager.path_for(job.project_id)
+        metadata = folder / "workspace_jobs" / f"{job_id}.owner.json"
+        if not metadata.is_file():
+            raise HTTPException(404, "Production job not found.")
+        try:
+            record = json.loads(metadata.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise HTTPException(404, "Production job not found.")
+        if str(record.get("user_id") or "") != str(owner):
+            raise HTTPException(404, "Production job not found.")
+        artifact_file = folder / "workspace_jobs" / f"{job_id}.json"
+        if not artifact_file.is_file():
+            raise HTTPException(404, "Artifact not found.")
+        try:
+            data = json.loads(artifact_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise HTTPException(500, "Production job artifact metadata is unreadable.")
+        item = next(
+            (value for value in data.get("artifacts", []) if isinstance(value, dict) and value.get("id") == artifact_id),
+            None,
+        )
+        if not item:
+            raise HTTPException(404, "Artifact not found.")
+        relative = Path(str(item.get("path") or ""))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise HTTPException(404, "Artifact file not found.")
+        path = (folder / relative).resolve()
+        if folder.resolve() not in path.parents or not path.is_file():
+            raise HTTPException(404, "Artifact file not found.")
+        return FileResponse(
+            path,
+            media_type=item.get("content_type") or "application/octet-stream",
+            filename=item.get("filename") or path.name,
+        )
 
     app.include_router(router)
