@@ -432,16 +432,42 @@ def _get_entitlement(manager: Any, user_id: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")).get("entitlements",{}).get(user_id)
 
 def _assert_entitled(manager: Any, user_id: str, plan_id: str) -> dict:
-    entitlement=_get_entitlement(manager,user_id)
-    if not entitlement or entitlement.get("status")!="active":
-        raise HTTPException(402,"Choose a Creator Flow plan and complete Pochi payment verification before starting paid generation.")
-    if entitlement.get("expires_at") and datetime.fromisoformat(entitlement["expires_at"])<datetime.now(timezone.utc):
-        raise HTTPException(402,"Your Creator Flow plan has expired. Renew to continue.")
-    current=entitlement["plan"]
-    order=list(PLANS).index(current)
-    required=list(PLANS).index(plan_id)
-    if order<required:
-        raise HTTPException(402,f"Your active {PLANS[current]['name']} plan does not cover the {PLANS[plan_id]['name']} workload.")
+    entitlement = _get_entitlement(manager, user_id)
+    now = datetime.now(timezone.utc)
+    expired = False
+    if entitlement and entitlement.get("expires_at"):
+        try:
+            expiry = datetime.fromisoformat(str(entitlement["expires_at"]).replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            expired = expiry <= now
+        except (TypeError, ValueError):
+            expired = True
+
+    # Basic Creator Flow is a permanent, no-subscription entitlement. A paid
+    # plan may expire, but the user falls back to Basic rather than losing the
+    # project or the ability to continue standard story-first work.
+    if not entitlement or entitlement.get("status") != "active" or expired:
+        if plan_id == "basic":
+            return {
+                "plan": "basic",
+                "status": "active",
+                "target_class": PLANS["basic"]["target_class"],
+                "expires_at": None,
+                "source": "included_free_tier",
+                "projects_remain_owned": True,
+            }
+        raise HTTPException(402, "This advanced Creator Flow workload requires an active plan. Your projects remain yours; continue with the included Basic workflow or choose an optional service in Store & Exports.")
+
+    current = str(entitlement.get("plan") or "basic")
+    if current not in PLANS:
+        raise HTTPException(503, "The saved Creator Flow entitlement references an unsupported plan.")
+    order = list(PLANS).index(current)
+    required = list(PLANS).index(plan_id)
+    if order < required:
+        if plan_id == "basic":
+            return entitlement
+        raise HTTPException(402, f"Your active {PLANS[current]['name']} plan does not cover the {PLANS[plan_id]['name']} workload. Your project remains accessible.")
     return entitlement
 
 def _assert_project(folder: Path, request: Request, manager: Any) -> tuple[str,Any]:
@@ -949,6 +975,8 @@ def register_creator_workflow_routes(app: Any, manager: Any, jobs: Any) -> None:
         merchant=_pochi_merchant_number()
         prices=_price_map()
         if not merchant: raise HTTPException(503,"Configure NEXORA_POCHI_MERCHANT_NUMBER with the enrolled Pochi merchant mobile number.")
+        if payload.plan == "basic":
+            raise HTTPException(422, "Basic Creator Flow is included without a subscription. Use Store & Exports only for optional advanced services and export bundles.")
         if payload.plan not in prices: raise HTTPException(503,f"Configure the approved KES price for the {PLANS[payload.plan]['name']} plan in NEXORA_PLAN_PRICES_KES.")
         if _database_url():
             conn=_connect(); _ensure_billing_schema(conn); conn.close()
