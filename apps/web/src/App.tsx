@@ -27,7 +27,7 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("Lost Planet");
   const [selected, setSelected] = useState("");
-  const [view, setView] = useState<"workspace" | "world" | "scene" | "ide" | "monetization">("workspace");
+  const [view, setView] = useState<"workspace" | "production" | "world" | "scene" | "ide" | "monetization">("workspace");
   const [world, setWorld] = useState<WorldDocument>(initialWorld(784215));
   const worldRef = useRef(world);
   const undoStack = useRef<WorldDocument[]>([]);
@@ -288,6 +288,7 @@ export default function App() {
       </a>
       <div className="side-label">WORKSPACE</div>
       <button className={view === "workspace" ? "side-link active" : "side-link"} onClick={() => setView("workspace")}><span>▦</span> Overview</button>
+      <button data-tour="production-nav" className={view === "production" ? "side-link active" : "side-link"} disabled={!selected} onClick={() => setView("production")}><span>▤</span> Production</button>
       <button data-tour="world-nav" className={view === "world" ? "side-link active" : "side-link"} onClick={() => { setMode("edit"); setView("world"); }}><span>◈</span> World Foundry</button>
       <button className={view === "scene" ? "side-link active" : "side-link"} onClick={() => { setMode("edit"); setView("scene"); }}><span>⬡</span> Scene Editor</button>
       <button className={view === "ide" ? "side-link active" : "side-link"} disabled={!selected} onClick={() => setView("ide")}><span>⌘</span> Internal IDE</button>
@@ -298,33 +299,32 @@ export default function App() {
 
     <section className="main-pane">
       <header className="topbar">
-        <div><small>PROCEDURAL GAME FOUNDRY / {view === "monetization" ? "CREATOR REVENUE" : view === "ide" ? "INTERNAL IDE" : worldView ? (view === "world" ? "WORLD FOUNDRY" : "SCENE EDITOR") : "PROJECT WORKSPACE"}</small>
-          <h1>{view === "ide" ? "Edit the game itself." : view === "monetization" ? "Turn play into value." : worldView ? (view === "world" ? "Shape a living world." : "Build the scene.") : "Build worlds. Make games."}</h1>
-          <p>{view === "ide" ? "A local source workspace connected to your paired NEXORA computer." : view === "monetization" ? "Configure optional revenue modules for your game, with privacy and platform requirements built in." : worldView ? "A shared live viewport for terrain generation, environment authoring and scene composition." : "Deterministic creation tools for real, playable 2D and 3D games."}</p>
+        <div><small>PROCEDURAL GAME FOUNDRY / {view === "monetization" ? "CREATOR REVENUE" : view === "ide" ? "INTERNAL IDE" : view === "production" ? "GAME PRODUCTION" : worldView ? (view === "world" ? "WORLD FOUNDRY" : "SCENE EDITOR") : "PROJECT WORKSPACE"}</small>
+          <h1>{view === "ide" ? "Edit the game itself." : view === "monetization" ? "Turn play into value." : view === "production" ? "Build your playable game." : worldView ? (view === "world" ? "Shape a living world." : "Build the scene.") : "Build worlds. Make games."}</h1>
+          <p>{view === "ide" ? "A local source workspace connected to your paired NEXORA computer." : view === "monetization" ? "Configure optional revenue modules for your game, with privacy and platform requirements built in." : view === "production" ? "Manage your story, source media, approval stages and game assets on your paired computer." : worldView ? "A shared live viewport for terrain generation, environment authoring and scene composition." : "Turn an idea, story or optional movie clip into a playable 2D or 3D game."}</p>
         </div>
         <div className="top-actions"><span className="connection">{status} · {saveStatus}</span>{worldView && <><button className="button secondary" disabled={!undoStack.current.length} onClick={undoWorld} aria-label="Undo last scene edit">Undo</button><button className="button secondary" disabled={!redoStack.current.length} onClick={redoWorld} aria-label="Redo scene edit">Redo</button></>}<button className="button secondary" onClick={() => setShortcutsOpen(true)}>Shortcuts</button>{worldView && <button className="button secondary" disabled={busy} onClick={saveWorld}>Save scene</button>}</div>
       </header>
 
       {view === "workspace" ? <>
         <section className="welcome-card" data-tour="workspace-home">
-          <div><span className="eyebrow">FOUNDRY CORE · 0.2</span><h2>Your next universe<br/>starts here.</h2>
-            <p>Build terrain from a seed, arrange the environment, then enter it through a first-person controller. No generative model or paid asset pipeline required.</p>
-            <div className="create-row"><input value={name} onChange={(event) => setName(event.target.value)} aria-label="Project name" placeholder="Project name"/><button className="button primary" disabled={busy || !name.trim()} onClick={() => void createProject()}>＋ New project</button></div>
+          <div><span className="eyebrow">NEXORA · LOCAL-FIRST GAME FACTORY</span><h2>Turn your idea into<br/>a playable game.</h2>
+            <p>Start with an original story or an optional movie clip. Nexora uses your computer’s CPU/GPU for media inspection, 3D generation and Godot builds.</p>
+            <div className="create-row"><input value={name} onChange={(event) => setName(event.target.value)} aria-label="Project name" placeholder="Name your game"/><button data-tour="new-project" className="button primary" disabled={busy || !name.trim()} onClick={() => void createProject()}>＋ Create project</button></div>
+            <div className="quick-path" aria-label="Getting started"><span><b>01</b> Connect this PC</span><span><b>02</b> Create a project</span><span><b>03</b> Build and export</span></div>
           </div><div className="planet-art"><span /></div>
         </section>
         <PCConnectionCard onConnected={() => { void refresh(); }} />
-        {!selected && <div className="tour-upload-placeholder" data-tour="upload-video"><b>Ready to add your video?</b><p>Create a project first. The video upload panel appears inside the project workspace.</p><button className="button primary" disabled={busy} onClick={() => void createProject(true)}>＋ Create a project to add video</button></div>}
-        <div className="section-heading"><div><small>YOUR WORK</small><h2>Projects</h2></div><button className="button secondary" onClick={() => void refresh()}>↻ Refresh</button></div>
+        <div className="section-heading"><div><small>YOUR WORKSPACE</small><h2>Your projects</h2></div><button className="button secondary" onClick={() => void refresh()}>↻ Refresh</button></div>
         <div className="project-grid">
           {projects.map((project) => <button key={project.id} className={selected === project.id ? "project-card chosen" : "project-card"} onClick={() => changeProject(project.id)}>
             <span className="project-icon">◉</span><b>{project.project.name}</b><small>{project.project.genre} · {project.project.dimension}D · seed {project.project.seed}</small><span className="card-open">Open project →</span>
           </button>)}
-          {!projects.length && <div className="empty-state"><b>No projects yet</b><p>Create a world above. The viewport can also generate a local preview without the API.</p></div>}
+          {!projects.length && <div className="empty-state"><b>Your first game starts here</b><p>Name your project above. Nexora will create its workspace on this computer and keep production files local.</p></div>}
         </div>
-        <section className="launch-card"><div><small>SELECTED PROJECT</small><h3>{selectedProject?.project.name ?? "Choose a project"}</h3><p>Generate terrain, scene objects and a playable Godot project.</p></div><div className="launch-actions"><button className="button secondary" disabled={!selected} onClick={() => changeProject(selected)}>Open World Foundry</button><button className="button primary" disabled={busy || !selected} onClick={generateGame}>{busy ? "Working…" : "Build playable game →"}</button></div></section>
+        <section className="launch-card"><div><small>CONTINUE BUILDING</small><h3>{selectedProject?.project.name ?? "Choose a project"}</h3><p>Open your production workflow or jump straight into the 3D workspace. Processing stays on your paired PC.</p></div><div className="launch-actions"><button className="button secondary" disabled={!selected} onClick={() => setView("production")}>Open Production</button><button className="button secondary" disabled={!selected} onClick={() => changeProject(selected)}>Open World Foundry</button><button className="button primary" disabled={busy || !selected} onClick={generateGame}>{busy ? "Working…" : "Build playable game →"}</button></div></section>
         <StudioSponsorSlot />
-        {selected && <><MoviePipelinePanel projectId={selected} api={API} /><AssetCollectionCenter projectId={selected} api={API} /></>}
-      </> : view === "ide" ? (selectedProject ? <InternalIDE projectId={selectedProject.id} projectName={selectedProject.project.name} /> : <div className="empty-state"><b>Select a project first</b><p>Open a project from the workspace before launching the Internal IDE.</p></div>) : view === "monetization" ? (selectedProject ? <MonetizationCenter projectId={selectedProject.id} projectName={selectedProject.project.name} /> : <div className="empty-state"><b>Select a project first</b><p>Open a project before configuring its monetization.</p></div>) : <>
+      </> : view === "production" ? (selectedProject ? <section className="production-page" data-tour="production-page"><div className="production-page-heading"><div><span className="eyebrow">PROJECT PRODUCTION</span><h2>{selectedProject.project.name}</h2><p>One place for your story, source media, creator approvals, generated assets and final assembly.</p></div><div className="production-page-actions"><button className="button secondary" onClick={() => setView("workspace")}>← Overview</button><button className="button secondary" onClick={() => { setMode("edit"); setView("world"); }}>Open World Foundry</button></div></div><div className="local-first-note" role="note"><b>Local processing:</b> source movies, analysis frames, Blender generation and Godot builds run inside this project on your computer. Source media is not uploaded to the hosted NEXORA API. Durable cloud hosting for finished builds is a separate publishing feature and is not enabled in this release.</div><MoviePipelinePanel projectId={selectedProject.id} api={API} /><AssetCollectionCenter projectId={selectedProject.id} api={API} /></section> : <div className="empty-state"><b>Select a project first</b><p>Create or open a project from Overview to enter Production.</p><button className="button primary" onClick={() => setView("workspace")}>Go to Overview</button></div>) : view === "ide" ? (selectedProject ? <InternalIDE projectId={selectedProject.id} projectName={selectedProject.project.name} /> : <div className="empty-state"><b>Select a project first</b><p>Open a project from the workspace before launching the Internal IDE.</p></div>) : view === "monetization" ? (selectedProject ? <MonetizationCenter projectId={selectedProject.id} projectName={selectedProject.project.name} /> : <div className="empty-state"><b>Select a project first</b><p>Open a project before configuring its monetization.</p></div>) : <>
         <div className="editor-toolbar" data-tour="levels">
           <div className="view-switch"><button className={view === "world" ? "selected" : ""} onClick={() => { setMode("edit"); setView("world"); }}>World Foundry</button><button className={view === "scene" ? "selected" : ""} onClick={() => { setMode("edit"); setView("scene"); }}>Scene Editor</button></div>
           <div className="toolbar-right"><span className="seed-tag">SEED {world.seed}</span>
