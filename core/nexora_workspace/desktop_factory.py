@@ -165,7 +165,7 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
 PUBLISHING_KEYRING_SERVICE = "NEXORA Android release signing"
 
 
-def get_android_release_signing_environment(folder: Path, owner_id: str) -> dict[str, str] | None:
+def get_android_release_signing_environment(folder: Path, owner_id: str, project_id: str | None = None) -> dict[str, str] | None:
     """Return signing variables only to the local Godot build process.
 
     Keystore files remain in the local agent data directory. Passwords are
@@ -183,7 +183,7 @@ def get_android_release_signing_environment(folder: Path, owner_id: str) -> dict
         import keyring
         if keyring.get_keyring().priority <= 0:
             return None
-        password = keyring.get_password(PUBLISHING_KEYRING_SERVICE, f"{owner_id}:{folder.name}:android")
+        password = keyring.get_password(PUBLISHING_KEYRING_SERVICE, f"{owner_id}:{project_id or folder.name}:android")
         if not password:
             return None
         return {
