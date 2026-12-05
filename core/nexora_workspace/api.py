@@ -502,7 +502,7 @@ def _apply_android_orientation(game: Path, android: dict | None) -> None:
 def platform_label(platform: str) -> str:
     return {"windows":"Windows Desktop","linux":"Linux/X11","web":"Web","android":"Android"}[platform]
 
-def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, android: dict | None, manager: Any, jobs: Any) -> None:
+def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, android: dict | None, manager: Any, jobs: Any, reservation_id: str | None = None, owner_id: str | None = None) -> None:
     try:
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.RUNNING, progress=5, message="Preparing NEXORA production project")
         definition = manager.load(project_id)
@@ -699,8 +699,19 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 })
             output_records.append(artifact_record)
         _save_artifacts(folder, job_id, output_records)
+        if reservation_id and owner_id:
+            from services.worker.commerce_client import complete_export_credit
+            complete_export_credit(owner_id, reservation_id)
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.COMPLETED, progress=100, message="Platform export completed: " + ", ".join(item["filename"] for item in output_records), error=None)
     except Exception as exc:
+        if reservation_id and owner_id:
+            try:
+                from services.worker.commerce_client import release_export_credit
+                release_export_credit(owner_id, reservation_id)
+            except Exception:
+                # A 24-hour reservation expiry is the fail-safe refund path if
+                # the cloud control plane is temporarily unreachable.
+                pass
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.FAILED, progress=100, message="NEXORA production job failed", error=str(exc))
 
 def _run_workspace_video_analysis(job_id: str, folder: Path, jobs: Any) -> None:
@@ -1238,10 +1249,17 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
                 if missing: raise HTTPException(409,"Android release signing is not configured on the NEXORA worker.")
                 if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
                     raise HTTPException(409,"The configured Android release keystore file is unavailable on the NEXORA worker.")
-        job=jobs.add(__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target))
+        job_definition=__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target)
+        reservation_id = None
+        if kind == "build.export":
+            # Editing, scene generation and playtesting remain available without
+            # a purchase. Only an actual platform export reserves an export credit.
+            from services.worker.commerce_client import reserve_export_credit
+            reservation_id = reserve_export_credit(owner, pid, target, job_definition.id)
+        job=jobs.add(job_definition)
         job_root=folder/"workspace_jobs"; job_root.mkdir(exist_ok=True)
         (job_root/f"{job.id}.owner.json").write_text(json.dumps({"user_id":owner},indent=2),encoding="utf-8")
-        background.add_task(_run_workspace_job,job.id,pid,kind,target,payload.get("android"),manager,jobs)
+        background.add_task(_run_workspace_job,job.id,pid,kind,target,payload.get("android"),manager,jobs,reservation_id,owner)
         return {**job.as_dict(),"state":job.state.value.lower(),"artifacts":[]}
 
     @router.get("/api/v1/workspace/projects/{pid}/jobs")
