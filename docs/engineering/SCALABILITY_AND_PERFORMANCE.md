@@ -12,7 +12,7 @@ This is a product boundary, not just a deployment optimization. Adding cloud API
 ## Changes in this hardening pass
 
 - Reuse PostgreSQL connections through a bounded per-process `psycopg_pool` pool.
-- Configure pool size with `NEXORA_DB_POOL_MAX` (default 8, allowed 2–20) and acquisition timeout with `NEXORA_DB_POOL_TIMEOUT_SECONDS` (default 5 seconds, allowed 1–20).
+- Configure pool size with `NEXORA_DB_POOL_MAX` (default 4, allowed 2–20) and acquisition timeout with `NEXORA_DB_POOL_TIMEOUT_SECONDS` (default 5 seconds, allowed 1–20). The waiting queue is capped at 100 requests per process by default and can be tuned with `NEXORA_DB_POOL_MAX_WAITING` (1–1,000).
 - Return connections to the pool after every identity and commerce transaction.
 - Initialize identity and commerce schemas once per process, not on each account or billing request. PostgreSQL advisory transaction locks serialize first-time schema setup across API replicas.
 - Add indexes for common commerce account/status and account/ledger history reads.
