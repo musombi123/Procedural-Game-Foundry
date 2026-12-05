@@ -111,27 +111,55 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
         raise ValueError("AdMob identifiers must be 160 characters or fewer.")
     if provider == "admob" and not re.fullmatch(r"ca-app-pub-[0-9]{4,25}~[0-9]{4,25}", app_id):
         raise ValueError("Enter a valid AdMob app ID before selecting AdMob.")
+
+    raw_subscriptions = payload.get("player_subscriptions", [])
+    if not isinstance(raw_subscriptions, list) or len(raw_subscriptions) > 20:
+        raise ValueError("Configure no more than 20 in-game subscription products.")
+    player_subscriptions = []
+    seen_product_ids = set()
+    for item in raw_subscriptions:
+        if not isinstance(item, dict):
+            raise ValueError("Each player subscription must be an object.")
+        product_id = str(item.get("product_id") or "").strip()
+        display_name = str(item.get("display_name") or "").strip()
+        billing_period = str(item.get("billing_period") or "monthly").lower()
+        price_label = str(item.get("price_label") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", product_id):
+            raise ValueError("Subscription product IDs must be 3-100 letters, numbers, dots, underscores or hyphens.")
+        if product_id in seen_product_ids:
+            raise ValueError("Subscription product IDs must be unique within this game.")
+        if not display_name or len(display_name) > 80:
+            raise ValueError("Each subscription needs a display name of 1-80 characters.")
+        if billing_period not in {"weekly", "monthly", "quarterly", "yearly"}:
+            raise ValueError("Choose a supported subscription billing period.")
+        if len(price_label) > 40:
+            raise ValueError("Subscription price labels must be 40 characters or fewer.")
+        seen_product_ids.add(product_id)
+        player_subscriptions.append({
+            "product_id": product_id, "display_name": display_name,
+            "billing_period": billing_period, "price_label": price_label,
+        })
+    if player_subscriptions and not addons["in_app_purchases"]:
+        raise ValueError("Enable in-app purchases before defining player subscription products.")
+
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "addons": addons,
         "ads": {
-            "provider": provider,
-            "app_id": app_id,
-            "android_unit_id": android_unit,
-            "ios_unit_id": ios_unit,
-            "placements": normalized_placements,
-            "test_mode": bool(ads.get("test_mode", True)),
-            "consent_required": True,
+            "provider": provider, "app_id": app_id, "android_unit_id": android_unit,
+            "ios_unit_id": ios_unit, "placements": normalized_placements,
+            "test_mode": bool(ads.get("test_mode", True)), "consent_required": True,
         },
+        "player_subscriptions": player_subscriptions,
         "integrations": {
             "analytics": "local_event_schema" if addons["analytics"] else "disabled",
             "rewarded_ads": "sdk_required" if addons["rewarded_ads"] else "disabled",
             "in_app_purchases": "billing_sdk_required" if addons["in_app_purchases"] else "disabled",
             "premium_content": "entitlement_runtime_required" if addons["premium_content"] else "disabled",
+            "player_subscriptions": "store_billing_sdk_required" if player_subscriptions else "disabled",
         },
         "updated_at": _utc(),
     }
-
 
 
 PUBLISHING_KEYRING_SERVICE = "NEXORA Android release signing"
