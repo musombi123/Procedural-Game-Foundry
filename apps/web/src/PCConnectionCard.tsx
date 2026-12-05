@@ -19,7 +19,7 @@ export default function PCConnectionCard({ onConnected }: { onConnected?: () => 
       const response = await fetch(AGENT + "/health", { signal: AbortSignal.timeout(2500) });
       if (!response.ok) throw new Error("Agent health check failed");
       setAgent("running");
-      setMessage(current => current.startsWith("PC connected") || current.startsWith("Your PC session expired") ? current : "Local Agent detected. Connect with the short-lived pairing token from your PC pairing flow.");
+      setMessage(current => current.startsWith("PC connected") || current.startsWith("Your PC session expired") ? current : "Computer detected. Pair once to authorize this NEXORA account; hardware discovery happens automatically.");
     } catch {
       setAgent("offline");
       setState("not-connected");
@@ -85,13 +85,14 @@ export default function PCConnectionCard({ onConnected }: { onConnected?: () => 
   const readiness = typeof profile?.readiness === "number" ? Math.max(0, Math.min(100, profile.readiness)) : null;
   return <section className="pc-connect-card" data-tour="connect-pc" aria-labelledby="pc-connect-title">
     <div className="pc-connect-copy">
-      <small>LOCAL COMPUTE · DEVICE STATUS</small>
-      <h3 id="pc-connect-title">Connect your PC</h3>
-      <p>Media inspection, Blender generation and Godot builds run on this computer. Source video is sent to the paired local Agent, not the hosted NEXORA API.</p>
+      <small>YOUR COMPUTER · LOCAL PROCESSING</small>
+      <h3 id="pc-connect-title">Computer connection</h3>
+      <p>NEXORA automatically detects your CPU, memory, storage and supported GPU. Your computer performs video analysis, 3D generation and game builds; project files stay local.</p>
       <div className="pc-connect-status" role="status"><span className={"pc-led " + (state === "connected" ? "online" : state === "permission" ? "warning" : "")}/>{state === "connected" ? "Connected" : state === "permission" ? "Permission needed" : agent === "offline" ? "Not connected · PC app not detected" : "Not connected"}</div>
-      <label className="pc-token-label">Paired Local Agent token
-        <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="Paste your PC pairing token" autoComplete="off"/>
+      <label className="pc-token-label">One-time pairing token
+        <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="Enter the pairing token" autoComplete="off"/>
       </label>
+      <small className="pc-connect-hint">You do not choose a CPU or GPU. NEXORA reads available hardware and selects a safe local workload automatically.</small>
       <div className="pc-connect-actions">
         <button className="button primary" onClick={() => void connect()} disabled={busy || agent !== "running" || !token.trim()}>{busy ? "Connecting…" : "Connect PC"}</button>
         <button className="button secondary" onClick={() => void checkHealth()}>Retry detection</button>
@@ -102,7 +103,7 @@ export default function PCConnectionCard({ onConnected }: { onConnected?: () => 
       <b>Device readiness</b>
       <strong>{readiness === null ? "Awaiting connection" : readiness + "%"}</strong>
       <div className="pc-readiness-track"><span style={{ width: (readiness ?? 0) + "%" }}/></div>
-      <small>{profile ? "Score is the percentage of local video-workload checks passing; it is not a benchmark." : "Connect to read CPU, memory and GPU capability data."}</small>
+      <small>{profile ? "Score is the percentage of local video-workload checks passing; it is not a benchmark." : "Hardware is detected automatically after the one-time account pairing."}</small>
       {bond && <div className="pc-bond-details"><b>Device Access · {bond.enabled ? "Enabled" : "Permission needed"}</b><span>CPU {bond.limits?.cpu_percent ?? 70}% · RAM {bond.limits?.ram_percent ?? 70}% · GPU {bond.limits?.gpu_percent ?? 70}%</span><small>These ceilings apply only while a creator-started job is running.</small></div>}
       {agent === "offline" && import.meta.env.VITE_NEXORA_PC_DOWNLOAD_URL && <a href={import.meta.env.VITE_NEXORA_PC_DOWNLOAD_URL} target="_blank" rel="noreferrer">Download NEXORA PC app</a>}
     </div>
