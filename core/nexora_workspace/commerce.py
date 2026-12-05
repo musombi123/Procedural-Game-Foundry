@@ -39,7 +39,7 @@ class CommerceCheckout(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_type: Literal["export_bundle", "advanced_service"]
     product_id: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9_]+$")
-    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+?[0-9]{9,15}$")
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+?[0-9]{9,15}$")
 
 
 class PaymentClaim(BaseModel):
