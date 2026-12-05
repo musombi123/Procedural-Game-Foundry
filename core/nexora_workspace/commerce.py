@@ -57,7 +57,7 @@ class CheckoutPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_type: Literal["export_bundle", "service_subscription"]
     product_id: str = Field(min_length=2, max_length=48, pattern=r"^[a-z][a-z0-9_]*$")
-    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\\+?[0-9]{9,15}$")
+    payer_phone: str = Field(min_length=9, max_length=16, pattern=r"^\+?[0-9]{9,15}$")
     project_id: str | None = Field(default=None, max_length=96)
 
 
@@ -508,6 +508,8 @@ def _reserve_export(manager: Any, user_id: str, payload: ExportReservationPayloa
                     WHERE user_id=%s AND idempotency_key=%s""", (user_id, payload.idempotency_key))
                 existing = cur.fetchone()
                 if existing:
+                    if existing[2] != "reserved":
+                        raise HTTPException(409, "This export authorization was already settled. Start a new export job to request a fresh reservation.")
                     conn.commit()
                     return {"reservation_id": existing[0], "credits_reserved": existing[1], "state": existing[2], "available_credits": available}
                 if available < cost:
@@ -531,6 +533,8 @@ def _reserve_export(manager: Any, user_id: str, payload: ExportReservationPayloa
         data = _load_json(manager)
         for item in data["reservations"]:
             if item["user_id"] == user_id and item["idempotency_key"] == payload.idempotency_key:
+                if item["state"] != "reserved":
+                    raise HTTPException(409, "This export authorization was already settled. Start a new export job to request a fresh reservation.")
                 return {"reservation_id": item["reservation_id"], "credits_reserved": item["credits"], "state": item["state"], "available_credits": int(data["balances"].get(user_id, {}).get("available_credits", 0))}
         balance = data["balances"].setdefault(user_id, {"available_credits": 0, "purchased_credits": 0, "consumed_credits": 0})
         now = datetime.now(timezone.utc)
