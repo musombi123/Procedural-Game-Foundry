@@ -16,16 +16,20 @@ _POOL_URL: str | None = None
 _LEASED: dict[int, Any] = {}
 
 
-def _pool_limits() -> tuple[int, float]:
+def _pool_limits() -> tuple[int, float, int]:
     try:
-        maximum = max(2, min(20, int(os.environ.get("NEXORA_DB_POOL_MAX", "8"))))
+        maximum = max(2, min(20, int(os.environ.get("NEXORA_DB_POOL_MAX", "4"))))
     except (TypeError, ValueError):
         maximum = 8
     try:
         timeout = max(1.0, min(20.0, float(os.environ.get("NEXORA_DB_POOL_TIMEOUT_SECONDS", "5"))))
     except (TypeError, ValueError):
         timeout = 5.0
-    return maximum, timeout
+    try:
+        max_waiting = max(1, min(1000, int(os.environ.get("NEXORA_DB_POOL_MAX_WAITING", "100"))))
+    except (TypeError, ValueError):
+        max_waiting = 100
+    return maximum, timeout, max_waiting
 
 
 def get_connection(database_url: str):
@@ -45,11 +49,12 @@ def get_connection(database_url: str):
                 from psycopg_pool import ConnectionPool
             except ImportError as exc:
                 raise RuntimeError("psycopg-pool is required for the NEXORA database connection pool.") from exc
-            maximum, timeout = _pool_limits()
+            maximum, timeout, max_waiting = _pool_limits()
             _POOL = ConnectionPool(
                 conninfo=url,
                 min_size=1,
                 max_size=maximum,
+                max_waiting=max_waiting,
                 timeout=timeout,
                 max_lifetime=1800,
                 max_idle=300,
@@ -59,7 +64,7 @@ def get_connection(database_url: str):
             _POOL.open(wait=False)
             _POOL_URL = url
         pool = _POOL
-    _, timeout = _pool_limits()
+    _, timeout, _ = _pool_limits()
     connection = pool.getconn(timeout=timeout)
     with _POOL_LOCK:
         _LEASED[id(connection)] = pool
