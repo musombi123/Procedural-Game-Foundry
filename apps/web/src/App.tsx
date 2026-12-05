@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { localAgentBase, localAgentFetch } from "./localAgentFetch";
-import WorldEditor from "./WorldEditor";
-import MoviePipelinePanel from "./MoviePipelinePanel";
-import AssetCollectionCenter from "./AssetCollectionCenter";
-import InternalIDE from "./InternalIDE";
-import MonetizationCenter from "./MonetizationCenter";
+const WorldEditor = lazy(() => import("./WorldEditor"));
+const MoviePipelinePanel = lazy(() => import("./MoviePipelinePanel"));
+const AssetCollectionCenter = lazy(() => import("./AssetCollectionCenter"));
+const InternalIDE = lazy(() => import("./InternalIDE"));
+const MonetizationCenter = lazy(() => import("./MonetizationCenter"));
 import StudioSponsorSlot from "./StudioSponsorSlot";
 import GuidedTour from "./GuidedTour";
 import PCConnectionCard from "./PCConnectionCard";
