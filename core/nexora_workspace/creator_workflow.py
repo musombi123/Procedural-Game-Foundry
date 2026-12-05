@@ -37,26 +37,26 @@ from core.build_engine.godot_cli import executable as godot_executable
 
 PLANS: dict[str, dict[str, Any]] = {
     "basic": {
-        "id":"basic","name":"Basic","video_limit_seconds":30,"target_class":"mobile",
-        "allowed_platforms":["android","web"],"max_episodes":1,"max_enemies":3,
+        "id":"basic","name":"Basic","video_limit_seconds":30,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":1,"max_enemies":3,
         "max_vehicles":1,"max_workload_units":12,"max_world_scale":"small",
         "max_video_bytes":256*1024*1024,
     },
     "standard": {
-        "id":"standard","name":"Standard","video_limit_seconds":120,"target_class":"mobile",
-        "allowed_platforms":["android","web"],"max_episodes":3,"max_enemies":6,
+        "id":"standard","name":"Standard","video_limit_seconds":120,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":3,"max_enemies":6,
         "max_vehicles":2,"max_workload_units":28,"max_world_scale":"medium",
         "max_video_bytes":1024*1024*1024,
     },
     "pro": {
-        "id":"pro","name":"Pro","video_limit_seconds":300,"target_class":"pc",
-        "allowed_platforms":["windows","linux","web"],"max_episodes":5,"max_enemies":12,
+        "id":"pro","name":"Pro","video_limit_seconds":300,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":5,"max_enemies":12,
         "max_vehicles":4,"max_workload_units":80,"max_world_scale":"large",
         "max_video_bytes":4*1024*1024*1024,
     },
     "studio": {
-        "id":"studio","name":"Studio","video_limit_seconds":600,"target_class":"pc",
-        "allowed_platforms":["windows","linux","web"],"max_episodes":12,"max_enemies":24,
+        "id":"studio","name":"Studio","video_limit_seconds":600,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":12,"max_enemies":24,
         "max_vehicles":8,"max_workload_units":160,"max_world_scale":"large",
         "max_video_bytes":8*1024*1024*1024,
     },
@@ -184,10 +184,13 @@ def _workload(document: CreatorWorkflowDocument) -> dict[str, Any]:
 
 def _validate_plan(document: CreatorWorkflowDocument) -> dict[str, Any]:
     plan=PLANS[document.plan]
-    if document.target_class != plan["target_class"]:
-        raise HTTPException(422,f'{plan["name"]} is restricted to {plan["target_class"].upper()} game targets.')
+    # Capacity presets govern workload only. Platform selection is independent.
     if document.platform not in plan["allowed_platforms"]:
-        raise HTTPException(422,f'{plan["name"]} does not include the {document.platform} export target.')
+        raise HTTPException(422, "The selected capacity preset does not support this export target.")
+    if document.platform == "android" and document.target_class != "mobile":
+        raise HTTPException(422, "Android games must use the mobile game target class.")
+    if document.platform in {"windows", "linux"} and document.target_class != "pc":
+        raise HTTPException(422, "Desktop games must use the PC game target class.")
     if len(document.episodes)>plan["max_episodes"]:
         raise HTTPException(422,f'{plan["name"]} allows up to {plan["max_episodes"]} episodes.')
     if document.enemies>plan["max_enemies"]:
@@ -198,7 +201,7 @@ def _validate_plan(document: CreatorWorkflowDocument) -> dict[str, Any]:
         raise HTTPException(422,f'{plan["name"]} does not support a {document.world_scale} environment.')
     workload=_workload(document)
     if workload["units"]>plan["max_workload_units"]:
-        raise HTTPException(422,f'Estimated workload is {workload["units"]} units; {plan["name"]} allows {plan["max_workload_units"]}. Upgrade the plan or reduce environment scale, episodes or actors.')
+        raise HTTPException(422,f'Estimated workload is {workload["units"]} units; {plan["name"]} allows {plan["max_workload_units"]}. Select a higher capacity preset or reduce environment scale, episodes or actors.')
     return {"plan":plan["id"],"target_class":document.target_class,"max_video_seconds":plan["video_limit_seconds"],"workload":workload,"capacity":plan["max_workload_units"]}
 
 def _database_url() -> str:
@@ -432,18 +435,15 @@ def _get_entitlement(manager: Any, user_id: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")).get("entitlements",{}).get(user_id)
 
 def _assert_entitled(manager: Any, user_id: str, plan_id: str) -> dict:
-    entitlement=_get_entitlement(manager,user_id)
-    if not entitlement or entitlement.get("status")!="active":
-        raise HTTPException(402,"Choose a Creator Flow plan and complete Pochi payment verification before starting paid generation.")
-    if entitlement.get("expires_at") and datetime.fromisoformat(entitlement["expires_at"])<datetime.now(timezone.utc):
-        raise HTTPException(402,"Your Creator Flow plan has expired. Renew to continue.")
-    current=entitlement["plan"]
-    order=list(PLANS).index(current)
-    required=list(PLANS).index(plan_id)
-    if order<required:
-        raise HTTPException(402,f"Your active {PLANS[current]['name']} plan does not cover the {PLANS[plan_id]['name']} workload.")
-    return entitlement
+    """Legacy Creator Flow plan names are capacity presets, not subscriptions.
 
+    Projects, edits, scene generation and playtesting do not expire with a
+    purchase. Export credits are reserved separately by the platform-export
+    job route. Optional advanced integrations use their own subscription.
+    """
+    if plan_id not in PLANS:
+        raise HTTPException(422, "Choose a supported Creator Flow capacity preset.")
+    return {"status": "included", "plan": plan_id, "billing_model": "export_bundle"}
 def _assert_project(folder: Path, request: Request, manager: Any) -> tuple[str,Any]:
     try: definition=manager.load(folder.name)
     except FileNotFoundError: raise HTTPException(404,"Project not found.")
@@ -1027,11 +1027,8 @@ def register_creator_workflow_routes(app: Any, manager: Any, jobs: Any) -> None:
         except FileNotFoundError: raise HTTPException(404,"Project not found.")
         user,_=_assert_project(folder,request,manager)
         check=_validate_plan(payload)
-        entitlement=_get_entitlement(manager,user)
-        if entitlement and entitlement.get("status")=="active":
-            if list(PLANS).index(entitlement["plan"])<list(PLANS).index(payload.plan):
-                raise HTTPException(402,"Your active plan is below the selected workflow plan.")
-        # Saving a design document is allowed before payment; generation is not.
+        entitlement={"status":"included","billing_model":"export_bundle"}
+        # Creator Flow design and generation are included; exports use credits separately.
         saved=_save_workflow(folder,payload)
         return {"workflow":saved.model_dump(mode="json"),"plan_check":check,"entitlement":entitlement,"copyright_notice":_copyright_notice(payload)}
 

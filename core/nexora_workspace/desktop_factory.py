@@ -109,28 +109,104 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
     ios_unit = str(ads.get("ios_unit_id") or "").strip()
     if len(app_id) > 160 or len(android_unit) > 160 or len(ios_unit) > 160:
         raise ValueError("AdMob identifiers must be 160 characters or fewer.")
-    if provider == "admob" and not re.fullmatch(r"ca-app-pub-[0-9]{4,25}~[0-9]{4,25}", app_id):
-        raise ValueError("Enter a valid AdMob app ID before selecting AdMob.")
+    if provider == "admob":
+        if not re.fullmatch(r"ca-app-pub-[0-9]{4,25}~[0-9]{4,25}", app_id):
+            raise ValueError("Enter a valid AdMob app ID before selecting AdMob.")
+        unit_ids = [value for value in (android_unit, ios_unit) if value]
+        if not unit_ids:
+            raise ValueError("Enter at least one Android or iOS AdMob ad-unit ID.")
+        if any(not re.fullmatch(r"ca-app-pub-[0-9]{4,25}/[0-9]{4,25}", value) for value in unit_ids):
+            raise ValueError("Enter valid AdMob ad-unit IDs for the selected mobile platforms.")
+
+    raw_subscriptions = payload.get("player_subscriptions", [])
+    if not isinstance(raw_subscriptions, list) or len(raw_subscriptions) > 20:
+        raise ValueError("Configure no more than 20 in-game subscription products.")
+    player_subscriptions = []
+    seen_product_ids = set()
+    for item in raw_subscriptions:
+        if not isinstance(item, dict):
+            raise ValueError("Each player subscription must be an object.")
+        product_id = str(item.get("product_id") or "").strip()
+        display_name = str(item.get("display_name") or "").strip()
+        billing_period = str(item.get("billing_period") or "monthly").lower()
+        price_label = str(item.get("price_label") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,100}", product_id):
+            raise ValueError("Subscription product IDs must be 3-100 letters, numbers, dots, underscores or hyphens.")
+        if product_id in seen_product_ids:
+            raise ValueError("Subscription product IDs must be unique within this game.")
+        if not display_name or len(display_name) > 80:
+            raise ValueError("Each subscription needs a display name of 1-80 characters.")
+        if billing_period not in {"weekly", "monthly", "quarterly", "yearly"}:
+            raise ValueError("Choose a supported subscription billing period.")
+        if len(price_label) > 40:
+            raise ValueError("Subscription price labels must be 40 characters or fewer.")
+        seen_product_ids.add(product_id)
+        player_subscriptions.append({
+            "product_id": product_id, "display_name": display_name,
+            "billing_period": billing_period, "price_label": price_label,
+        })
+    if player_subscriptions and not addons["in_app_purchases"]:
+        raise ValueError("Enable in-app purchases before defining player subscription products.")
+
     return {
         "schema_version": "1.0",
         "addons": addons,
         "ads": {
-            "provider": provider,
-            "app_id": app_id,
-            "android_unit_id": android_unit,
-            "ios_unit_id": ios_unit,
-            "placements": normalized_placements,
-            "test_mode": bool(ads.get("test_mode", True)),
-            "consent_required": True,
+            "provider": provider, "app_id": app_id, "android_unit_id": android_unit,
+            "ios_unit_id": ios_unit, "placements": normalized_placements,
+            "test_mode": bool(ads.get("test_mode", True)), "consent_required": True,
         },
+        "player_subscriptions": player_subscriptions,
         "integrations": {
             "analytics": "local_event_schema" if addons["analytics"] else "disabled",
             "rewarded_ads": "sdk_required" if addons["rewarded_ads"] else "disabled",
             "in_app_purchases": "billing_sdk_required" if addons["in_app_purchases"] else "disabled",
             "premium_content": "entitlement_runtime_required" if addons["premium_content"] else "disabled",
+            "player_subscriptions": "store_billing_sdk_required" if player_subscriptions else "disabled",
         },
         "updated_at": _utc(),
     }
+
+
+PUBLISHING_KEYRING_SERVICE = "NEXORA Android release signing"
+
+
+def get_android_release_signing_environment(folder: Path, owner_id: str, project_id: str | None = None) -> dict[str, str] | None:
+    """Return signing variables only to the local Godot build process.
+
+    Keystore files remain in the local agent data directory. Passwords are
+    retrieved from the operating-system credential vault and are never placed
+    in project manifests, API responses, or generated game files.
+    """
+    metadata_path = folder / ".nexora" / "publishing.json"
+    try:
+        settings = json.loads(metadata_path.read_text(encoding="utf-8"))
+        record = settings.get("android_signing", {})
+        keystore_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
+        alias = str(record.get("key_alias") or "").strip()
+        project_key = hashlib.sha256(str(project_id or folder.name).encode("utf-8")).hexdigest()[:24]
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+        agent_root = Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve()
+        expected_root = (agent_root / "credentials" / owner_key).resolve()
+        if (
+            not record.get("configured") or not keystore_path.is_file() or not alias
+            or keystore_path.parent != expected_root
+            or keystore_path.name not in {project_key + ".jks", project_key + ".keystore"}
+        ):
+            return None
+        import keyring
+        if keyring.get_keyring().priority <= 0:
+            return None
+        password = keyring.get_password(PUBLISHING_KEYRING_SERVICE, f"{owner_id}:{project_id or folder.name}:android")
+        if not password:
+            return None
+        return {
+            "GODOT_ANDROID_KEYSTORE_RELEASE_PATH": str(keystore_path),
+            "GODOT_ANDROID_KEYSTORE_RELEASE_USER": alias,
+            "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD": password,
+        }
+    except Exception:
+        return None
 
 
 def _settings_file() -> Path:

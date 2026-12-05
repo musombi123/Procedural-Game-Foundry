@@ -1,4 +1,4 @@
-name: NEXORA Local Agent Windows Installer
+name: NEXORA Local Agent Windows Installer Build
 
 on:
   pull_request:

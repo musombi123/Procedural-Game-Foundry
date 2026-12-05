@@ -934,6 +934,9 @@ register_desktop_factory_routes(app, manager)
 from core.nexora_workspace.creator_workflow import register_creator_workflow_routes
 register_creator_workflow_routes(app, manager, jobs)
 
+from core.nexora_workspace.commerce import register_commerce_routes
+register_commerce_routes(app)
+
 # NEXORA has its own registration, login and revocable account sessions.
 register_nexora_auth_routes(app)
 

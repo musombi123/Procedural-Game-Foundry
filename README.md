@@ -41,6 +41,18 @@ The installer does not silently install Blender, Godot 4, FFmpeg/FFprobe, Androi
 
 **Platform scope:** the managed one-click installer in this release targets Windows x64. macOS and Linux need their own signed/notarized or package-manager installers before being presented as supported consumer installation paths. Do not set `NEXORA_LOCAL_AGENT=true` on Render.
 
+## Nexora commercial model
+
+Creation, project ownership, editing, generation and playtesting are not tied to a monthly Creator Flow subscription. Creator Flow capacity presets describe workload limits only.
+
+Platform releases use export credits purchased in bundles: Starter (3), Creator (5) and Studio (10). One credit is reserved for a platform export and consumed only after a successful build; failed exports attempt to refund the reservation. Exporting an updated game or a second platform consumes another credit. Advanced Services is an optional 30-day pass for advanced monetization, analytics and publishing integrations, with manual renewal and no automatic charge.
+
+Customer payments are collected through the NEXORA Pochi la Biashara merchant account and unlocked only after an operator reconciles the M-PESA receipt. Production prices are intentionally not hardcoded in the repository; configure approved KES prices with NEXORA_EXPORT_BUNDLE_PRICES_KES and NEXORA_ADVANCED_SERVICE_PRICES_KES on the hosted API. See docs/NEXORA_ACCOUNT_AND_POCHI_DEPLOYMENT.md.
+
+Android Release APK/AAB builds use per-project signing credentials saved on the creator's computer. Keystore files remain in the local agent's private credential directory and passwords are held in the operating-system credential vault. Debug APKs remain available for local testing without release-signing credentials.
+
+AdMob and player-subscription fields currently save project-specific configuration manifests. They do not yet constitute a completed production AdMob SDK, store billing, receipt-verification or in-game entitlement runtime. Do not enable real commercial transactions until those platform integrations pass their own acceptance tests.
+
 ## Quick start
 Python 3.11+:
 ```bash

@@ -27,12 +27,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.asset_registry.registry import AssetRegistry
-from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest
+from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest, get_android_release_signing_environment, PUBLISHING_KEYRING_SERVICE
 from core.nexora_workspace.local_factory import (
     _archive_project, _atomic_json, _ensure_project_layout, _project, _safe_extract,
     EXCLUDED_DIRS, MAX_BACKUP_BYTES,
 )
 from core.project_engine.models import ProjectCreate
+from core.nexora_workspace.commerce import has_advanced_subscription
 from services.worker.system_profile import collect_system_profile
 from services.worker.local_workspace import set_workspace_root
 from core.nexora_workspace.drive_oauth import (
@@ -516,6 +517,11 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             manifest = validate_monetization_manifest(payload)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        owner_id = _owner(request)
+        advanced_addons = manifest.get("addons", {})
+        requires_advanced = any(advanced_addons.get(key) for key in ("analytics", "rewarded_ads", "in_app_purchases", "premium_content"))
+        if requires_advanced and not has_advanced_subscription(owner_id):
+            raise HTTPException(402, "Activate the optional NEXORA Advanced Services pass before enabling monetization, analytics or player subscription integrations.")
         path = folder / ".nexora" / "monetization.json"
         _atomic_json(path, manifest)
         game_folder = folder / "game"
@@ -524,6 +530,136 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             # credentials and private purchase data never belong in game files.
             _atomic_json(game_folder / "nexora_monetization.json", manifest)
         return {"saved": True, "manifest": manifest, "runtime_manifest_written": game_folder.is_dir(), "execution": "configuration_only"}
+
+    @router.get("/api/v1/desktop/projects/{pid}/publishing")
+    def get_project_publishing(pid: str, request: FastAPIRequest):
+        folder, _, _ = _project(manager, pid, request)
+        path = folder / ".nexora" / "publishing.json"
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(500, "The local publishing settings are unreadable.") from exc
+        targets = settings.get("targets", ["android", "web", "windows"])
+        return {"targets": targets if isinstance(targets, list) else ["android", "web", "windows"], "store_submission": "manual_publisher_handoff"}
+
+    @router.put("/api/v1/desktop/projects/{pid}/publishing")
+    def save_project_publishing(pid: str, payload: dict, request: FastAPIRequest):
+        folder, _, _ = _project(manager, pid, request)
+        targets = payload.get("targets")
+        allowed = {"android", "web", "windows", "linux"}
+        if not isinstance(targets, list) or not targets or len(targets) > len(allowed) or any(not isinstance(item, str) or item not in allowed for item in targets):
+            raise HTTPException(422, "Choose one or more supported release platforms: Android, Web, Windows or Linux.")
+        if len(set(targets)) != len(targets):
+            raise HTTPException(422, "Release platforms must not contain duplicates.")
+        path = folder / ".nexora" / "publishing.json"
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError, TypeError):
+            settings = {}
+        settings["targets"] = targets
+        settings["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _atomic_json(path, settings)
+        return {"saved": True, "targets": targets, "store_submission": "manual_publisher_handoff"}
+
+    @router.get("/api/v1/desktop/projects/{pid}/credentials/android-signing")
+    def get_android_signing_credentials(pid: str, request: FastAPIRequest):
+        folder, _, owner_id = _project(manager, pid, request)
+        env = get_android_release_signing_environment(folder, owner_id, pid)
+        metadata_path = folder / ".nexora" / "publishing.json"
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        except (OSError, ValueError):
+            metadata = {}
+        record = metadata.get("android_signing", {})
+        return {"configured": bool(env), "keystore_filename": Path(str(record.get("keystore_path") or "")).name if record else None,
+                "key_alias": record.get("key_alias") if record else None, "vault": "operating_system_credential_vault", "secrets_returned": False}
+
+    @router.post("/api/v1/desktop/projects/{pid}/credentials/android-signing", status_code=201)
+    async def save_android_signing_credentials(pid: str, request: FastAPIRequest, keystore: UploadFile = File(...),
+                                               key_alias: str = Form(..., min_length=1, max_length=120),
+                                               keystore_password: str = Form(..., min_length=1, max_length=256)):
+        folder, _, owner_id = _project(manager, pid, request)
+        filename = Path(keystore.filename or "release.keystore").name
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".jks", ".keystore"}:
+            raise HTTPException(415, "Choose an Android .jks or .keystore signing file.")
+        key_alias = key_alias.strip()
+        if not key_alias or any(ord(char) < 32 for char in key_alias):
+            raise HTTPException(422, "Enter the key alias from your Android signing keystore.")
+        data = await keystore.read(8 * 1024 * 1024 + 1)
+        if not data or len(data) > 8 * 1024 * 1024:
+            raise HTTPException(413, "Android signing keystore files must be between 1 byte and 8 MB.")
+        try:
+            import keyring
+            if keyring.get_keyring().priority <= 0:
+                raise RuntimeError("No secure operating-system credential vault is available.")
+        except Exception as exc:
+            raise HTTPException(503, "A supported operating-system credential vault is required before storing signing secrets.") from exc
+        agent_root = Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve()
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+        project_key = hashlib.sha256(pid.encode("utf-8")).hexdigest()[:24]
+        credential_root = agent_root / "credentials" / owner_key
+        credential_root.mkdir(parents=True, exist_ok=True)
+        destination = credential_root / (project_key + suffix)
+        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        try:
+            temporary.write_bytes(data)
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+            temporary.replace(destination)
+            import keyring
+            keyring.set_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android", keystore_password)
+        except Exception as exc:
+            try: temporary.unlink(missing_ok=True)
+            except OSError: pass
+            try: destination.unlink(missing_ok=True)
+            except OSError: pass
+            raise HTTPException(503, "The keystore could not be stored securely on this computer.") from exc
+        metadata_path = folder / ".nexora" / "publishing.json"
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        except (OSError, ValueError):
+            metadata = {}
+        metadata["android_signing"] = {"configured": True, "keystore_path": str(destination), "keystore_filename": filename,
+                                       "key_alias": key_alias, "sha256": hashlib.sha256(data).hexdigest(), "updated_at": datetime.now(timezone.utc).isoformat()}
+        try:
+            _atomic_json(metadata_path, metadata)
+        except Exception as exc:
+            try:
+                import keyring
+                keyring.delete_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android")
+            except Exception:
+                pass
+            try: destination.unlink(missing_ok=True)
+            except OSError: pass
+            raise HTTPException(503, "The project signing record could not be saved. No signing credentials were retained.") from exc
+        return {"configured": True, "keystore_filename": filename, "key_alias": key_alias, "vault": "operating_system_credential_vault", "secrets_returned": False}
+
+    @router.delete("/api/v1/desktop/projects/{pid}/credentials/android-signing")
+    def delete_android_signing_credentials(pid: str, request: FastAPIRequest):
+        folder, _, owner_id = _project(manager, pid, request)
+        metadata_path = folder / ".nexora" / "publishing.json"
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        except (OSError, ValueError):
+            metadata = {}
+        record = metadata.pop("android_signing", {})
+        try:
+            import keyring
+            keyring.delete_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android")
+        except Exception:
+            pass
+        old_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+        project_key = hashlib.sha256(pid.encode("utf-8")).hexdigest()[:24]
+        expected_root = (Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve() / "credentials" / owner_key).resolve()
+        if old_path.parent == expected_root and old_path.name in {project_key + ".jks", project_key + ".keystore"} and old_path.is_file():
+            try: old_path.unlink()
+            except OSError: pass
+        _atomic_json(metadata_path, metadata)
+        return {"deleted": True}
 
     @router.get("/api/v1/desktop/projects/{pid}/levels")
     def list_project_levels(pid: str, request: FastAPIRequest):
