@@ -76,6 +76,7 @@ class JobRegistry:
 
     def __init__(self, manager: Any | None = None):
         self._jobs: dict[str, Job] = {}
+        self._jobs_by_project: dict[str, set[str]] = {}
         self._lock = RLock()
         self._manager = manager
         self._loaded_projects: set[str] = set()
@@ -99,6 +100,10 @@ class JobRegistry:
             return root / f"{job_id}.job.json"
         except (OSError, ValueError, RuntimeError):
             return None
+
+    def _index_job_locked(self, job: Job) -> None:
+        self._jobs[job.id] = job
+        self._jobs_by_project.setdefault(job.project_id, set()).add(job.id)
 
     def _persist_locked(self, job: Job) -> None:
         path = self._job_path(job.project_id, job.id)
@@ -170,7 +175,7 @@ class JobRegistry:
                 job.error = "Execution was interrupted by a Local Agent restart."
                 job.updated_at = _now()
                 self._persist_locked(job)
-            self._jobs[job.id] = job
+            self._index_job_locked(job)
             seen.add(job.id)
 
         # Backward compatibility: earlier releases wrote owner and artifact
@@ -204,7 +209,7 @@ class JobRegistry:
                 created_at=datetime.fromtimestamp(owner_path.stat().st_mtime, timezone.utc).isoformat(),
                 updated_at=_now(),
             )
-            self._jobs[job.id] = job
+            self._index_job_locked(job)
             self._persist_locked(job)
 
     def add(self, job: Job) -> Job:
@@ -227,7 +232,7 @@ class JobRegistry:
                 )
             if not job.updated_at:
                 job.updated_at = _now()
-            self._jobs[job.id] = job
+            self._index_job_locked(job)
             self._pause_events.setdefault(job.id, Event()).set()
             self._cancel_events.setdefault(job.id, Event())
             self._persist_locked(job)
@@ -308,5 +313,6 @@ class JobRegistry:
         with self._lock:
             project_id = str(project_id)
             self._load_project_locked(project_id)
-            matching = [job for job in self._jobs.values() if job.project_id == project_id]
+            job_ids = self._jobs_by_project.get(project_id, set())
+            matching = [self._jobs[job_id] for job_id in job_ids if job_id in self._jobs]
             return sorted(matching, key=lambda item: item.created_at, reverse=True)
