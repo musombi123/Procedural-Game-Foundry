@@ -30,7 +30,7 @@ from core.nexora_workspace.identity import (
 from core.execution_policy import is_local_compute_only_request, local_compute_block_payload
 from services.worker.local_security import verify_local_access_token
 from services.worker.workload_guard import require_device_profile
-from core.nexora_workspace.db import close_pool
+from core.nexora_workspace.db import close_pool, get_connection, release_connection
 
 # Render is always a hosted control plane. Even an accidental environment
 # variable must never promote the cloud process into a local compute worker.
@@ -354,6 +354,33 @@ def health():
         "execution_location": "creator_device" if LOCAL_AGENT_MODE else "artifact_hosting_only",
         "cloud_compute_enabled": False,
     }
+
+@app.get("/ready")
+def readiness():
+    """Readiness probe for hosted control-plane instances; /health remains liveness."""
+    if LOCAL_AGENT_MODE:
+        return {"status": "ready", "execution_location": "creator_device"}
+    database_url = os.environ.get("NEXORA_DATABASE_URL", "").strip()
+    if not database_url:
+        return JSONResponse(
+            {"status": "not_ready", "reason": "NEXORA_DATABASE_URL is not configured."},
+            status_code=503,
+        )
+    connection = None
+    try:
+        connection = get_connection(database_url)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        return {"status": "ready", "database": "reachable", "cloud_compute_enabled": False}
+    except Exception:
+        return JSONResponse(
+            {"status": "not_ready", "reason": "NEXORA control-plane database is unavailable."},
+            status_code=503,
+        )
+    finally:
+        release_connection(connection)
+
 
 @app.get("/api/capabilities")
 def capabilities():
