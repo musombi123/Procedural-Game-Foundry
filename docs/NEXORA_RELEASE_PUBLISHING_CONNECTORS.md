@@ -35,6 +35,12 @@ not currently apply a separate client-side password/encryption layer to the
 project archive. Treat the Drive copy as containing your project source and
 assets; use the access controls of your Google account.
 
+## Android signing in NEXORA Studio
+
+Open a project and go to Publishing & Monetization. Select the Android target, then upload the project's .jks or .keystore file and enter its alias and password. NEXORA sends these values only to the paired Local Agent over loopback. The keystore file is retained in the local agent's private credential directory; the password is stored through Python keyring in the computer's operating-system credential vault. The cloud API does not receive either value.
+
+Debug APKs for device testing do not require Release signing credentials. Release APK/AAB creation requires the local keystore, alias and password. Keep an encrypted backup of the signing keystore in a separate safe location; removing or losing it may make future app updates impossible.
+
 ## Google Play Console (Android AAB)
 
 1. Create and verify your own Google Play developer account and create the app record with its final package name.
