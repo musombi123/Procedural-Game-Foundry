@@ -18,6 +18,7 @@ This is a product boundary, not just a deployment optimization. Adding cloud API
 - Add indexes for common commerce account/status and account/ledger history reads.
 - Replace the workspace API's process-wide write lock with per-project locks. Writes to one project remain serialized; independent projects can progress concurrently.
 - Bound simultaneous local production jobs with `NEXORA_MAX_ACTIVE_LOCAL_JOBS` (default 2, allowed 1–8). Excess work receives HTTP 429 with a stable capacity error instead of launching another CPU/RAM-heavy process.
+- Index local jobs by project and resolve artifact downloads through the job index instead of scanning every project directory on each request.
 
 ### Database connection budget
 
