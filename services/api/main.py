@@ -486,17 +486,49 @@ def generate(pid: str, background: BackgroundTasks):
 
 def run_generation(jid, definition, folder):
     try:
+        jobs.checkpoint(jid)
         jobs.update(jid, state=JobState.RUNNING, progress=10, message="Generating deterministic terrain")
         world_path = folder / "world.json"
         world_state = WorldDocument.model_validate_json(world_path.read_text(encoding="utf-8")).model_dump(mode="json") if world_path.is_file() else None
         assemble_godot_project(definition, folder / "game", world_state)
+        jobs.checkpoint(jid)
         jobs.update(jid, state=JobState.VALIDATING, progress=80, message="Validating generated project")
+        jobs.checkpoint(jid)
         report = validate_project(folder)
         if not report["valid"]:
             raise RuntimeError("; ".join(report["errors"]))
         jobs.update(jid, state=JobState.COMPLETED, progress=100, message="Godot project generated", error=None)
+    except InterruptedError as exc:
+        jobs.update(jid, state=JobState.CANCELLED, message="Generation cancelled", error=str(exc))
     except Exception as exc:
         jobs.update(jid, state=JobState.FAILED, message="Generation failed", error=str(exc))
+
+@app.post("/api/jobs/{jid}/pause")
+def pause_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.pause(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.post("/api/jobs/{jid}/resume")
+def resume_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.resume(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.cancel(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 @app.get("/api/jobs/{jid}")
 def get_job(jid: str):
@@ -653,9 +685,11 @@ def run_movie_analysis(pid: str, background: BackgroundTasks):
 def run_movie_analysis_job(job_id: str, folder: Path):
     try:
         jobs.update(job_id, state=JobState.RUNNING, progress=5, message="Starting local media analysis")
-        result = analyze_project(folder)
+        result = analyze_project(folder, checkpoint=lambda: jobs.checkpoint(job_id))
         jobs.update(job_id, state=JobState.COMPLETED, progress=100,
                     message=f"Analysis ready for review ({len(result.get('keyframes', []))} keyframes)", error=None)
+    except InterruptedError as exc:
+        jobs.update(job_id, state=JobState.CANCELLED, message="Movie analysis cancelled", error=str(exc))
     except Exception as exc:
         jobs.update(job_id, state=JobState.FAILED, message="Movie analysis failed", error=str(exc))
 
