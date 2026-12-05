@@ -48,6 +48,7 @@ def test_database_connection_is_reused_through_bounded_pool(monkeypatch):
     connection = db.get_connection('postgresql://example.invalid/nexora')
     assert fake_pools[0].opened is True
     assert fake_pools[0].kwargs['max_size'] == 6
+    assert fake_pools[0].kwargs['max_waiting'] == 100
     assert fake_pools[0].kwargs['min_size'] == 1
 
     db.release_connection(connection)
