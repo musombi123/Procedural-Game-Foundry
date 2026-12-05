@@ -11,9 +11,12 @@ import hmac
 import os
 import re
 import secrets
+from threading import RLock
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
+
+from core.nexora_workspace.db import get_connection, release_connection
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -41,69 +44,73 @@ def _connect():
             "NEXORA accounts are not available until NEXORA_DATABASE_URL is configured."
         )
     try:
-        import psycopg
-        return psycopg.connect(url)
-    except ImportError as exc:
-        raise NexoraIdentityUnavailable(
-            "The PostgreSQL driver is missing from the NEXORA service."
-        ) from exc
+        return get_connection(url)
     except Exception as exc:
         raise NexoraIdentityUnavailable(
-            "The NEXORA account database could not be reached."
+            "The NEXORA account database could not be reached or its connection pool is exhausted."
         ) from exc
+
+
+_IDENTITY_SCHEMA_LOCK = RLock()
+_IDENTITY_SCHEMA_READY = False
 
 
 def ensure_identity_schema() -> None:
-    conn = _connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS nexora_accounts (
-                    id TEXT PRIMARY KEY,
-                    email TEXT NOT NULL UNIQUE,
-                    display_name TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    """Create account tables once per process, guarded across concurrent app workers."""
+    global _IDENTITY_SCHEMA_READY
+    if _IDENTITY_SCHEMA_READY:
+        return
+    with _IDENTITY_SCHEMA_LOCK:
+        if _IDENTITY_SCHEMA_READY:
+            return
+        conn = _connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("nexora-identity-schema-v1",))
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS nexora_accounts (
+                        id TEXT PRIMARY KEY,
+                        email TEXT NOT NULL UNIQUE,
+                        display_name TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
                 )
-                """
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS nexora_sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL REFERENCES nexora_accounts(id) ON DELETE CASCADE,
-                    expires_at TIMESTAMPTZ NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    revoked_at TIMESTAMPTZ
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS nexora_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL REFERENCES nexora_accounts(id) ON DELETE CASCADE,
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        revoked_at TIMESTAMPTZ
+                    )
+                    """
                 )
-                """
-            )
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_nexora_sessions_user ON nexora_sessions(user_id)"
-            )
-            cur.execute(
-                "CREATE INDEX IF NOT EXISTS idx_nexora_sessions_expiry ON nexora_sessions(expires_at)"
-            )
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS nexora_account_tour_progress (
-                    user_id TEXT PRIMARY KEY REFERENCES nexora_accounts(id) ON DELETE CASCADE,
-                    version INTEGER NOT NULL DEFAULT 1,
-                    completed BOOLEAN NOT NULL DEFAULT FALSE,
-                    skipped BOOLEAN NOT NULL DEFAULT FALSE,
-                    last_step INTEGER NOT NULL DEFAULT 0 CHECK (last_step >= 0),
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_nexora_sessions_user ON nexora_sessions(user_id)")
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_nexora_sessions_expiry ON nexora_sessions(expires_at)")
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS nexora_account_tour_progress (
+                        user_id TEXT PRIMARY KEY REFERENCES nexora_accounts(id) ON DELETE CASCADE,
+                        version INTEGER NOT NULL DEFAULT 1,
+                        completed BOOLEAN NOT NULL DEFAULT FALSE,
+                        skipped BOOLEAN NOT NULL DEFAULT FALSE,
+                        last_step INTEGER NOT NULL DEFAULT 0 CHECK (last_step >= 0),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
                 )
-                """
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+            conn.commit()
+            _IDENTITY_SCHEMA_READY = True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            release_connection(conn)
 
 
 def _b64(data: bytes) -> str:
@@ -209,7 +216,7 @@ def create_account(email: str, display_name: str, password: str) -> dict[str, An
             "The NEXORA account could not be created."
         ) from exc
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def login_account(email: str, password: str) -> dict[str, Any]:
@@ -246,7 +253,7 @@ def login_account(email: str, password: str) -> dict[str, Any]:
             "NEXORA sign-in is temporarily unavailable."
         ) from exc
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def verify_access_token(token: str) -> dict[str, Any] | None:
@@ -279,7 +286,7 @@ def verify_access_token(token: str) -> dict[str, Any] | None:
             "created_at": row[3].isoformat() if row[3] else None,
         }
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def revoke_access_token(token: str) -> None:
@@ -300,7 +307,7 @@ def revoke_access_token(token: str) -> None:
             )
         conn.commit()
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 class RegistrationPayload(BaseModel):
@@ -381,7 +388,7 @@ def get_tour_progress(user_id: str) -> dict[str, Any]:
             "last_step": row[3], "updated_at": row[4].isoformat() if row[4] else None,
         }
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def save_tour_progress(user_id: str, payload: TourProgressPayload) -> dict[str, Any]:
@@ -413,7 +420,7 @@ def save_tour_progress(user_id: str, payload: TourProgressPayload) -> dict[str, 
         conn.rollback()
         raise
     finally:
-        conn.close()
+        release_connection(conn)
 
 
 def register_nexora_auth_routes(app: Any) -> None:

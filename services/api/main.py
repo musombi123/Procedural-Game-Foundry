@@ -30,6 +30,7 @@ from core.nexora_workspace.identity import (
 from core.execution_policy import is_local_compute_only_request, local_compute_block_payload
 from services.worker.local_security import verify_local_access_token
 from services.worker.workload_guard import require_device_profile
+from core.nexora_workspace.db import close_pool, get_connection, release_connection
 
 # Render is always a hosted control plane. Even an accidental environment
 # variable must never promote the cloud process into a local compute worker.
@@ -40,6 +41,12 @@ DATA = Path(os.environ.get("PGF_DATA_DIR", ".pgf-data")).resolve()
 manager = ProjectManager(DATA / "projects")
 jobs = JobRegistry()
 app = FastAPI(title="Procedural Game Foundry API", version="0.2.0", description="Model-free local-first game creation service")
+
+@app.on_event("shutdown")
+async def close_nexora_database_pool() -> None:
+    """Return PostgreSQL connections cleanly when a control-plane worker stops."""
+    close_pool()
+
 _default_auth_required = bool(os.environ.get("RENDER")) or os.environ.get("NEXORA_ENV", "").lower() == "production"
 AUTH_REQUIRED = os.environ.get("NEXORA_AUTH_REQUIRED", "true" if _default_auth_required else "false").lower() in {"1", "true", "yes"}
 os.environ["NEXORA_AUTH_REQUIRED"] = "true" if AUTH_REQUIRED else "false"
@@ -347,6 +354,33 @@ def health():
         "execution_location": "creator_device" if LOCAL_AGENT_MODE else "artifact_hosting_only",
         "cloud_compute_enabled": False,
     }
+
+@app.get("/ready")
+def readiness():
+    """Readiness probe for hosted control-plane instances; /health remains liveness."""
+    if LOCAL_AGENT_MODE:
+        return {"status": "ready", "execution_location": "creator_device"}
+    database_url = os.environ.get("NEXORA_DATABASE_URL", "").strip()
+    if not database_url:
+        return JSONResponse(
+            {"status": "not_ready", "reason": "NEXORA_DATABASE_URL is not configured."},
+            status_code=503,
+        )
+    connection = None
+    try:
+        connection = get_connection(database_url)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        return {"status": "ready", "database": "reachable", "cloud_compute_enabled": False}
+    except Exception:
+        return JSONResponse(
+            {"status": "not_ready", "reason": "NEXORA control-plane database is unavailable."},
+            status_code=503,
+        )
+    finally:
+        release_connection(connection)
+
 
 @app.get("/api/capabilities")
 def capabilities():
