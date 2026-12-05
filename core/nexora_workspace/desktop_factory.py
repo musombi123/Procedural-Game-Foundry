@@ -1239,6 +1239,8 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
     @router.post("/projects/{pid}/publish/prepare")
     def prepare_release(pid: str, payload: dict, request: Request):
         folder = _project_folder(manager, pid, request)
+        from services.worker.commerce_client import require_service_access
+        require_service_access(_owner_id(request), "publishing_assistance")
         platform_id = str(payload.get("platform") or "")
         artifact_id = str(payload.get("artifact_id") or "")
         if platform_id not in {"web", "android", "windows", "linux"}:
