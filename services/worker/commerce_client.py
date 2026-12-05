@@ -125,3 +125,6 @@ def require_service_access(user_id: str, service_id: str) -> None:
             "message": f"This feature requires the optional {service_id.replace('_', ' ')} service. Open Store & Exports to subscribe.",
             "service_id": service_id,
         })
+
+def has_service_access(user_id: str, service_id: str) -> bool:
+    return service_id in get_active_services(user_id)
