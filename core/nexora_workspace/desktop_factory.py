@@ -133,6 +133,40 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
     }
 
 
+
+PUBLISHING_KEYRING_SERVICE = "NEXORA Android release signing"
+
+
+def get_android_release_signing_environment(folder: Path, owner_id: str) -> dict[str, str] | None:
+    """Return signing variables only to the local Godot build process.
+
+    Keystore files remain in the local agent data directory. Passwords are
+    retrieved from the operating-system credential vault and are never placed
+    in project manifests, API responses, or generated game files.
+    """
+    metadata_path = folder / ".nexora" / "publishing.json"
+    try:
+        settings = json.loads(metadata_path.read_text(encoding="utf-8"))
+        record = settings.get("android_signing", {})
+        keystore_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
+        alias = str(record.get("key_alias") or "").strip()
+        if not record.get("configured") or not keystore_path.is_file() or not alias:
+            return None
+        import keyring
+        if keyring.get_keyring().priority <= 0:
+            return None
+        password = keyring.get_password(PUBLISHING_KEYRING_SERVICE, f"{owner_id}:{folder.name}:android")
+        if not password:
+            return None
+        return {
+            "GODOT_ANDROID_KEYSTORE_RELEASE_PATH": str(keystore_path),
+            "GODOT_ANDROID_KEYSTORE_RELEASE_USER": alias,
+            "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD": password,
+        }
+    except Exception:
+        return None
+
+
 def _settings_file() -> Path:
     root = Path(os.environ.get(
         "NEXORA_LOCAL_AGENT_DATA",
