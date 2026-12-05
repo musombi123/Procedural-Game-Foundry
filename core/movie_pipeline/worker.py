@@ -226,6 +226,22 @@ def analyze_project(project_folder: Path, checkpoint: Any | None = None) -> dict
                                              "keyframe_count": len(frames), "duration_seconds": metadata["duration_seconds"],
                                              "transcription_status": transcription["status"]},
                           f"Media analysis complete: {len(frames)} keyframes extracted; ready for creator review")
+        # Source movies are temporary inputs, never durable NEXORA project assets.
+        # Keep rights/provenance metadata and the SHA-256 already recorded in analysis.json.
+        try:
+            video.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            raise MediaAnalysisError(f"Analysis completed, but the temporary source movie could not be removed: {cleanup_error}") from cleanup_error
+        latest = store.load()
+        if latest.source_video:
+            latest.source_video["retained_locally"] = False
+            latest.source_video["removed_after_analysis_at"] = datetime.now(timezone.utc).isoformat()
+            latest.source_video.pop("storage_key", None)
+            store.save(latest)
+        # Remove only disposable worker scratch files; keep review keyframes and approved assets.
+        for scratch in analysis_dir.rglob("*"):
+            if scratch.is_file() and scratch.suffix.lower() in {".tmp", ".part", ".partial"}:
+                scratch.unlink(missing_ok=True)
         return result
     except InterruptedError:
         record.state = StageState.READY
