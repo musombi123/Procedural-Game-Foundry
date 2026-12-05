@@ -281,7 +281,7 @@ export default function App() {
   }
 
   const worldView = view === "world" || view === "scene";
-  return <main className="app-shell">
+  return <Suspense fallback={<main className="app-shell"><section className="main-pane"><div className="empty-state">Loading local workspace tools…</div></section></main>}><main className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setView("workspace"); }}>
         <span className="brand-mark">PGF</span><span><b>PROCEDURAL</b><small>GAME FOUNDRY</small></span>
@@ -379,5 +379,5 @@ export default function App() {
       {paletteOpen && <CommandPalette selected={Boolean(selected)} onNavigate={next => { setView(next); if (next === "world" || next === "scene") setMode("edit"); }} onHelp={() => setShortcutsOpen(true)} onClose={() => setPaletteOpen(false)} />}
       {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
     </section>
-  </main>;
+  </main></Suspense>;;
 }
