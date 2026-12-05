@@ -59,7 +59,7 @@ def get_connection(database_url: str):
             _POOL.open(wait=False)
             _POOL_URL = url
         pool = _POOL
-    maximum, timeout = _pool_limits()
+    _, timeout = _pool_limits()
     connection = pool.getconn(timeout=timeout)
     with _POOL_LOCK:
         _LEASED[id(connection)] = pool
