@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 
 class JobState(StrEnum):
     QUEUED = "QUEUED"
@@ -206,6 +208,22 @@ class JobRegistry:
 
     def add(self, job: Job) -> Job:
         with self._lock:
+            # A local creator device is a finite execution pool. Reject overload
+            # before a BackgroundTask starts competing for CPU, RAM and disk.
+            try:
+                max_active = max(1, min(8, int(__import__("os").environ.get("NEXORA_MAX_ACTIVE_LOCAL_JOBS", "2"))))
+            except (TypeError, ValueError):
+                max_active = 2
+            active = sum(1 for current in self._jobs.values() if current.state in _ACTIVE_STATES)
+            if active >= max_active:
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "code": "LOCAL_JOB_CAPACITY_REACHED",
+                        "message": "This computer is already running the maximum number of NEXORA production jobs. Wait for a job to finish before starting another.",
+                        "max_active_jobs": max_active,
+                    },
+                )
             if not job.updated_at:
                 job.updated_at = _now()
             self._jobs[job.id] = job
