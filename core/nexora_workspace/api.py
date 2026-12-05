@@ -34,6 +34,7 @@ from core.project_engine.models import ProjectCreate, SceneObject, WorldDocument
 from core.validation.validator import validate_project
 from services.worker.workload_guard import require_device_profile
 from core.nexora_workspace.commerce import reserve_export_credit, settle_export_credit
+from core.nexora_workspace.desktop_factory import get_android_release_signing_environment
 
 _WRITE_LOCK = RLock()
 TEMPLATES = [
@@ -633,16 +634,9 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             if artifact_format == "aab" and build_type != "release":
                 raise RuntimeError("AAB output requires a release build.")
             if build_type == "release":
-                required = {
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_PATH",
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_USER",
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD",
-                }
-                missing = [key for key in required if not os.environ.get(key)]
-                if missing:
-                    raise RuntimeError("Release signing is not configured on this worker. Missing protected environment variables: " + ", ".join(sorted(missing)))
-                if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
-                    raise RuntimeError("The configured Android release keystore file is not available on this worker.")
+                signing_environment = get_android_release_signing_environment(folder, owner_id) if owner_id else None
+                if not signing_environment:
+                    raise RuntimeError("Android release signing is not configured for this project. Open Publishing Setup and securely add your keystore on this computer.")
             if artifact_format not in {"apk","aab"}:
                 raise RuntimeError("Android export supports APK or AAB.")
             if artifact_format == "aab":
@@ -664,7 +658,10 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             target_file = output / filename
             export_flag = "--export-debug" if target == "android" and str((android or {}).get("build_type") or "debug").lower() == "debug" else "--export-release"
             actual_preset = preset_names.get(platform, preset)
-            result = subprocess.run([exe,"--headless","--path",str(game),export_flag,actual_preset,str(target_file)],capture_output=True,text=True,timeout=1800)
+            process_environment = os.environ.copy()
+            if target == "android" and str((android or {}).get("build_type") or "debug").lower() == "release":
+                process_environment.update(signing_environment)
+            result = subprocess.run([exe,"--headless","--path",str(game),export_flag,actual_preset,str(target_file)],capture_output=True,text=True,timeout=1800,env=process_environment)
             if result.returncode != 0 or not target_file.exists():
                 detail = (result.stderr or result.stdout or "Godot did not produce an export file")[-3500:]
                 raise RuntimeError(f"{platform} export failed. Check that the Godot {platform} export template and platform SDK are installed. {detail}")
@@ -1248,11 +1245,8 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
             if str(android.get("artifact_format") or "apk").lower()=="aab" and str(android.get("build_type") or "debug").lower()!="release":
                 raise HTTPException(422,"AAB output requires a release build.")
             if str(android.get("build_type") or "debug").lower()=="release":
-                required={"GODOT_ANDROID_KEYSTORE_RELEASE_PATH","GODOT_ANDROID_KEYSTORE_RELEASE_USER","GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"}
-                missing=sorted(key for key in required if not os.environ.get(key))
-                if missing: raise HTTPException(409,"Android release signing is not configured on the NEXORA worker.")
-                if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
-                    raise HTTPException(409,"The configured Android release keystore file is unavailable on the NEXORA worker.")
+                if not get_android_release_signing_environment(folder, owner):
+                    raise HTTPException(409,"Android release signing is not configured for this project. Open Publishing Setup and securely add your keystore on this computer.")
         job=__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target)
         reservation_id = None
         if kind == "build.export":
