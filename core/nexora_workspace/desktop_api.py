@@ -639,8 +639,11 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             keyring.delete_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android")
         except Exception:
             pass
-        old_path = Path(str(record.get("keystore_path") or ""))
-        if old_path.is_file():
+        old_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+        project_key = hashlib.sha256(pid.encode("utf-8")).hexdigest()[:24]
+        expected_root = (Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve() / "credentials" / owner_key).resolve()
+        if old_path.parent == expected_root and old_path.name in {project_key + ".jks", project_key + ".keystore"} and old_path.is_file():
             try: old_path.unlink()
             except OSError: pass
         _atomic_json(metadata_path, metadata)
