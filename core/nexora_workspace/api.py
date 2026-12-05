@@ -634,7 +634,7 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             if artifact_format == "aab" and build_type != "release":
                 raise RuntimeError("AAB output requires a release build.")
             if build_type == "release":
-                signing_environment = get_android_release_signing_environment(folder, owner_id) if owner_id else None
+                signing_environment = get_android_release_signing_environment(folder, owner_id, project_id) if owner_id else None
                 if not signing_environment:
                     raise RuntimeError("Android release signing is not configured for this project. Open Publishing Setup and securely add your keystore on this computer.")
             if artifact_format not in {"apk","aab"}:
@@ -1245,7 +1245,7 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
             if str(android.get("artifact_format") or "apk").lower()=="aab" and str(android.get("build_type") or "debug").lower()!="release":
                 raise HTTPException(422,"AAB output requires a release build.")
             if str(android.get("build_type") or "debug").lower()=="release":
-                if not get_android_release_signing_environment(folder, owner):
+                if not get_android_release_signing_environment(folder, owner, pid):
                     raise HTTPException(409,"Android release signing is not configured for this project. Open Publishing Setup and securely add your keystore on this computer.")
         job=__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target)
         reservation_id = None
