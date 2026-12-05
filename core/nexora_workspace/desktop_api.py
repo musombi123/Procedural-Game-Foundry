@@ -27,12 +27,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.asset_registry.registry import AssetRegistry
-from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest
+from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest, get_android_release_signing_environment, PUBLISHING_KEYRING_SERVICE
 from core.nexora_workspace.local_factory import (
     _archive_project, _atomic_json, _ensure_project_layout, _project, _safe_extract,
     EXCLUDED_DIRS, MAX_BACKUP_BYTES,
 )
 from core.project_engine.models import ProjectCreate
+from core.nexora_workspace.commerce import has_advanced_subscription
 from services.worker.system_profile import collect_system_profile
 from services.worker.local_workspace import set_workspace_root
 from core.nexora_workspace.drive_oauth import (
@@ -516,6 +517,11 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             manifest = validate_monetization_manifest(payload)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        owner_id = _owner(request)
+        advanced_addons = manifest.get("addons", {})
+        requires_advanced = any(advanced_addons.get(key) for key in ("analytics", "rewarded_ads", "in_app_purchases", "premium_content"))
+        if requires_advanced and not has_advanced_subscription(owner_id):
+            raise HTTPException(402, "Activate the optional NEXORA Advanced Services pass before enabling monetization, analytics or player subscription integrations.")
         path = folder / ".nexora" / "monetization.json"
         _atomic_json(path, manifest)
         game_folder = folder / "game"
