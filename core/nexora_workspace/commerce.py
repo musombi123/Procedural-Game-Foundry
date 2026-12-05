@@ -162,6 +162,7 @@ def _ensure_schema(conn) -> None:
           PRIMARY KEY(user_id, service_id)
         )
         """)
+    conn.commit()
 
 
 def _commerce_path(manager: Any) -> Path:
