@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from core.project_engine.models import ProjectCreate
 from services.worker.system_profile import collect_system_profile
@@ -897,6 +897,22 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             raise HTTPException(403, "Confirm that the signing password may be stored in this computer's operating-system credential vault.")
         from services.worker.local_credentials import save_android_signing_credentials
         return save_android_signing_credentials(folder, owner_id, pid, payload)
+
+    @router.post("/projects/{pid}/publishing/android-signing/upload")
+    async def upload_android_signing_setup(
+        pid: str,
+        request: Request,
+        keystore: UploadFile = File(...),
+        key_alias: str = Form(...),
+        keystore_password: str = Form(...),
+        confirm_secure_storage: bool = Form(False),
+    ):
+        folder = _project_folder(manager, pid, request)
+        owner_id = _owner_id(request)
+        if not confirm_secure_storage:
+            raise HTTPException(403, "Confirm that NEXORA may keep this keystore on your computer and store its password in your operating-system credential vault.")
+        from services.worker.local_credentials import save_android_signing_upload
+        return await save_android_signing_upload(folder, owner_id, pid, keystore, key_alias, keystore_password)
 
     @router.delete("/projects/{pid}/publishing/android-signing")
     def remove_android_signing_setup(pid: str, request: Request):
