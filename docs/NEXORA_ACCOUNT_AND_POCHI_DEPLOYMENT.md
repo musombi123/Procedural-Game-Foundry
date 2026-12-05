@@ -25,13 +25,12 @@ Set the NEXORA Render environment variable to this exact string value (preserve 
 
 The number is a customer-facing payment destination. Do not put it in Vite frontend source or use it as a secret.
 
-Example price-variable structure (replace every value with approved prices before enabling checkout):
+Set the price maps only after approving the actual KES prices. Accepted structures are:
 
-```json
-{"basic": 0, "standard": 0, "pro": 0, "studio": 0}
-```
+- Export bundles: `{"starter": <positive integer>, "creator": <positive integer>, "studio": <positive integer>}`
+- Advanced Services: `{"advanced_services": <positive integer>}`
 
-All four prices must be positive integers in KES. Leaving prices unset or zero keeps checkout unavailable.
+Do not set zero prices. Leave an unapproved price unset; checkout for that product stays unavailable.
 
 ## Independent NEXORA identity
 
