@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 import json
+import os
 import re
 from threading import Event, RLock
 from pathlib import Path
@@ -211,7 +212,7 @@ class JobRegistry:
             # A local creator device is a finite execution pool. Reject overload
             # before a BackgroundTask starts competing for CPU, RAM and disk.
             try:
-                max_active = max(1, min(8, int(__import__("os").environ.get("NEXORA_MAX_ACTIVE_LOCAL_JOBS", "2"))))
+                max_active = max(1, min(8, int(os.environ.get("NEXORA_MAX_ACTIVE_LOCAL_JOBS", "2"))))
             except (TypeError, ValueError):
                 max_active = 2
             active = sum(1 for current in self._jobs.values() if current.state in _ACTIVE_STATES)
