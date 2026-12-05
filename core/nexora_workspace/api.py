@@ -637,17 +637,8 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 raise RuntimeError("Android build type must be debug or release.")
             if artifact_format == "aab" and build_type != "release":
                 raise RuntimeError("AAB output requires a release build.")
-            if build_type == "release":
-                required = {
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_PATH",
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_USER",
-                    "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD",
-                }
-                missing = [key for key in required if not os.environ.get(key)]
-                if missing:
-                    raise RuntimeError("Release signing is not configured on this worker. Missing protected environment variables: " + ", ".join(sorted(missing)))
-                if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
-                    raise RuntimeError("The configured Android release keystore file is not available on this worker.")
+            if build_type == "release" and not owner_id:
+                raise RuntimeError("The authenticated project owner is required for Android release signing.")
             if artifact_format not in {"apk","aab"}:
                 raise RuntimeError("Android export supports APK or AAB.")
             if artifact_format == "aab":
@@ -729,6 +720,20 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             complete_export_credit(owner_id, reservation_id)
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.COMPLETED, progress=100, message="Platform export completed: " + ", ".join(item["filename"] for item in output_records), error=None)
     except Exception as exc:
+        # Restore the developer's original Godot preset even when an exception
+        # occurs after temporary signing fields were written.
+        try:
+            if android_signing:
+                if original_export_presets is not None:
+                    export_presets_path.write_bytes(original_export_presets)
+                else:
+                    export_presets_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        if android_signing and isinstance(exc, Exception):
+            signing_password = android_signing.get("password", "")
+            if signing_password:
+                exc = RuntimeError(str(exc).replace(signing_password, "[redacted]"))
         if reservation_id and owner_id:
             try:
                 from services.worker.commerce_client import release_export_credit
