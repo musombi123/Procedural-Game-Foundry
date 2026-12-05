@@ -135,7 +135,7 @@ jobs:
             Write-Host $taskXmlText
             throw "The NEXORA supervisor task is missing its one-minute crash-recovery interval."
           }
-          if ($taskXmlText -notmatch "<Command>[^<]*NEXORA\\.LocalAgent\\.exe</Command>") {
+          if ($taskXmlText -notmatch "<Command>[^<]*NEXORA\.LocalAgent\.exe</Command>") {
             Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
             Write-Host $taskXmlText
             throw "The NEXORA supervisor task does not point to the installed Local Agent executable."
