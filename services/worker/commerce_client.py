@@ -91,3 +91,37 @@ def complete_export_credit(user_id: str, reservation_id: str | None) -> None:
 def release_export_credit(user_id: str, reservation_id: str | None) -> None:
     if reservation_id:
         _settle_export_credit(user_id, reservation_id, "release")
+
+
+def get_active_services(user_id: str) -> set[str]:
+    """Return paid optional service IDs from cloud; fail closed in the Local Agent."""
+    if not _local_agent_mode():
+        return set()
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
+    url, token = _cloud_url("/api/v1/commerce/entitlements", user_id)
+    request = Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"}, method="GET")
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read(256 * 1024).decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code == 401:
+            raise HTTPException(401, "Your NEXORA account session expired. Sign in again and reconnect this computer.") from exc
+        raise HTTPException(503, "NEXORA could not verify your optional service subscriptions.") from exc
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        raise HTTPException(503, "NEXORA could not verify optional service access. Check your internet connection.") from exc
+    services = payload.get("active_services", []) if isinstance(payload, dict) else []
+    return {
+        str(item.get("id") or item.get("service_id"))
+        for item in services
+        if isinstance(item, dict) and item.get("status") == "active"
+    }
+
+
+def require_service_access(user_id: str, service_id: str) -> None:
+    if service_id not in get_active_services(user_id):
+        raise HTTPException(402, {
+            "code": "ADVANCED_SERVICE_SUBSCRIPTION_REQUIRED",
+            "message": f"This feature requires the optional {service_id.replace('_', ' ')} service. Open Store & Exports to subscribe.",
+            "service_id": service_id,
+        })
