@@ -198,3 +198,43 @@ def test_android_signing_helper_rejects_paths_outside_private_credential_directo
 
     assert get_android_release_signing_environment(project, owner_id, project_id) is None
     assert arbitrary_file.exists()
+
+
+def test_android_signing_helper_uses_project_bound_os_vault_entry(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import sys
+
+    project_id = "game-project-2"
+    owner_id = "creator-2"
+    agent_root = tmp_path / "agent-data"
+    owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+    project_key = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:24]
+    credential_root = agent_root / "credentials" / owner_key
+    credential_root.mkdir(parents=True)
+    keystore = credential_root / (project_key + ".jks")
+    keystore.write_bytes(b"keystore-placeholder")
+    project = tmp_path / "project"
+    metadata_dir = project / ".nexora"
+    metadata_dir.mkdir(parents=True)
+    (metadata_dir / "publishing.json").write_text(json.dumps({
+        "android_signing": {
+            "configured": True,
+            "keystore_path": str(keystore),
+            "key_alias": "release",
+        }
+    }), encoding="utf-8")
+    requested = {}
+    fake_keyring = SimpleNamespace(
+        get_keyring=lambda: SimpleNamespace(priority=1),
+        get_password=lambda service, username: requested.update({"service": service, "username": username}) or "vault-password",
+    )
+    monkeypatch.setitem(sys.modules, "keyring", fake_keyring)
+    monkeypatch.setenv("NEXORA_LOCAL_AGENT_DATA", str(agent_root))
+
+    environment = get_android_release_signing_environment(project, owner_id, project_id)
+    assert environment is not None
+    assert environment["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"] == str(keystore.resolve())
+    assert environment["GODOT_ANDROID_KEYSTORE_RELEASE_USER"] == "release"
+    assert environment["GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"] == "vault-password"
+    assert requested["username"] == owner_id + ":" + project_id + ":android"
