@@ -163,47 +163,31 @@ def _managed_compute_request(path: str, payload: dict[str, Any] | None = None) -
 
 @app.get("/api/compute/capabilities")
 def managed_compute_capabilities():
-    try:
-        return _managed_compute_request("/internal/capabilities")
-    except HTTPException as exc:
-        if exc.status_code == 503 and isinstance(exc.detail, dict):
-            return {
-                "available": False,
-                "toolchain_ready": False,
-                "execution_location": "managed_server",
-                "job_submission_enabled": False,
-                "message": exc.detail.get("message") or "Managed compute is not configured.",
-                "reason_code": exc.detail.get("code"),
-            }
-        raise
+    return {
+        "available": False,
+        "toolchain_ready": False,
+        "execution_location": "creator_device",
+        "job_submission_enabled": False,
+        "message": "NEXORA is configured for creator-device-only processing. Cloud compute is disabled.",
+        "reason_code": "LOCAL_ONLY_POLICY",
+    }
 
 
 @app.post("/api/compute/plan")
 def managed_compute_plan(payload: ManagedComputePlanRequest):
-    # Local resource measurements are optional. Without explicit consent, send
-    # no device profile at all; the planner treats local capacity as unknown
-    # and may select the managed worker only if that server passes preflight.
-    metrics_shared = payload.consent_to_share_hardware_metrics is True
-    safe_profile = _safe_local_compute_profile(payload.local_profile) if metrics_shared else {}
-    if metrics_shared and not safe_profile.get("machine", {}).get("logical_cpu_count"):
-        raise HTTPException(422, "A valid local hardware profile is required when sharing local resource metrics.")
+    # This planner runs entirely on the creator's Local Agent. Do not contact
+    # the hosted compute service or transmit device metrics/project information.
+    from services.worker.system_profile import collect_system_profile
+    from services.worker.workload_planner import plan_execution
+    local_profile = collect_system_profile(manager.root)
     try:
-        result = _managed_compute_request(
-            "/internal/plan",
-            {
-                "workload": payload.workload,
-                "local_profile": safe_profile,
-            },
-        )
-        result["local_metrics_shared"] = metrics_shared
-        result["local_metrics_policy"] = (
-            "user_consented_allowlisted_resource_summary"
-            if metrics_shared
-            else "not_shared_local_capacity_treated_as_unknown"
-        )
-        return result
-    except HTTPException:
-        raise
+        result = plan_execution(payload.workload, local_profile, None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result["local_metrics_shared"] = False
+    result["local_metrics_policy"] = "measured_locally_only_never_transmitted"
+    result["cloud_compute_enabled"] = False
+    return result
 
 
 
