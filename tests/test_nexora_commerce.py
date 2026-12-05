@@ -156,3 +156,58 @@ def test_verified_optional_service_is_separate_from_export_credit_balance(commer
     assert data["export_credits"] == {"available": 0, "purchased": 0, "consumed": 0}
     assert data["projects_remain_owned"] is True
     assert any(item["id"] == "advanced_monetization" for item in data["active_services"])
+
+
+def test_creator_flow_basic_is_permanent_without_a_subscription(monkeypatch: pytest.MonkeyPatch):
+    from core.nexora_workspace import creator_workflow
+
+    monkeypatch.setattr(creator_workflow, "_get_entitlement", lambda manager, user_id: None)
+    monkeypatch.delenv("NEXORA_LOCAL_AGENT", raising=False)
+    entitlement = creator_workflow._assert_entitled(object(), "creator-1", "basic")
+    assert entitlement["plan"] == "basic"
+    assert entitlement["source"] == "included_free_tier"
+    assert entitlement["expires_at"] is None
+    assert entitlement["projects_remain_owned"] is True
+
+
+def test_advanced_creator_flow_tier_uses_its_optional_service_subscription(monkeypatch: pytest.MonkeyPatch):
+    from core.nexora_workspace import creator_workflow
+    from services.worker import commerce_client
+
+    monkeypatch.setattr(creator_workflow, "_get_entitlement", lambda manager, user_id: None)
+    monkeypatch.setenv("NEXORA_LOCAL_AGENT", "true")
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setattr(
+        commerce_client,
+        "has_service_access",
+        lambda user_id, service_id: user_id == "creator-1" and service_id == "creator_flow_pro",
+    )
+
+    entitlement = creator_workflow._assert_entitled(object(), "creator-1", "pro")
+    assert entitlement["plan"] == "pro"
+    assert entitlement["source"] == "optional_service_subscription"
+    assert entitlement["service_id"] == "creator_flow_pro"
+
+
+def test_advanced_creator_flow_tier_remains_locked_without_optional_subscription(monkeypatch: pytest.MonkeyPatch):
+    from core.nexora_workspace import creator_workflow
+    from services.worker import commerce_client
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(creator_workflow, "_get_entitlement", lambda manager, user_id: None)
+    monkeypatch.setenv("NEXORA_LOCAL_AGENT", "true")
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setattr(commerce_client, "has_service_access", lambda user_id, service_id: False)
+
+    with pytest.raises(HTTPException) as caught:
+        creator_workflow._assert_entitled(object(), "creator-1", "studio")
+    assert caught.value.status_code == 402
+
+
+def test_payer_phone_accepts_optional_country_prefix(commerce_client: TestClient):
+    response = commerce_client.post("/api/v1/commerce/checkout", json={
+        "product_type": "export_bundle",
+        "product_id": "starter",
+        "payer_phone": "+254712345678",
+    })
+    assert response.status_code == 201
