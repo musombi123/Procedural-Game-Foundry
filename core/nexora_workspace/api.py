@@ -1263,6 +1263,22 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
         if kind not in {"scene.generate","build.export","playtest"}: raise HTTPException(400,"Unsupported production job.")
         if kind=="build.export" and target not in EXPORT_TARGETS: raise HTTPException(400,f"Unsupported export target: {target}")
         android = payload.get("android") if isinstance(payload.get("android"),dict) else {}
+        if kind == "build.export":
+            # Keep advanced monetization/analytics modules behind their optional
+            # service entitlements even when a saved project manifest outlives
+            # the subscription that originally enabled them.
+            monetization_path = folder / ".nexora" / "monetization.json"
+            if monetization_path.is_file():
+                try:
+                    addons = json.loads(monetization_path.read_text(encoding="utf-8")).get("addons", {})
+                except (OSError, ValueError, TypeError):
+                    raise HTTPException(500, "The project's monetization manifest is invalid; repair it before exporting.")
+                if isinstance(addons, dict):
+                    from services.worker.commerce_client import require_service_access
+                    if addons.get("analytics"):
+                        require_service_access(owner, "analytics_plus")
+                    if any(addons.get(key) for key in ("rewarded_ads", "in_app_purchases", "premium_content")):
+                        require_service_access(owner, "advanced_monetization")
         if kind=="build.export" and target=="android":
             # The local machine must have the complete Android toolchain before
             # an export job is accepted. The general 2D/3D profile is checked
