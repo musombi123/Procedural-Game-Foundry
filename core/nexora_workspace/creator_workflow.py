@@ -43,8 +43,8 @@ PLANS: dict[str, dict[str, Any]] = {
         "max_video_bytes":256*1024*1024,
     },
     "standard": {
-        "id":"standard","name":"Standard","video_limit_seconds":120,"target_class":"mobile",
-        "allowed_platforms":["android","web"],"max_episodes":3,"max_enemies":6,
+        "id":"standard","name":"Standard","video_limit_seconds":120,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":3,"max_enemies":6,
         "max_vehicles":2,"max_workload_units":28,"max_world_scale":"medium",
         "max_video_bytes":1024*1024*1024,
     },
@@ -55,8 +55,8 @@ PLANS: dict[str, dict[str, Any]] = {
         "max_video_bytes":4*1024*1024*1024,
     },
     "studio": {
-        "id":"studio","name":"Studio","video_limit_seconds":600,"target_class":"pc",
-        "allowed_platforms":["windows","linux","web"],"max_episodes":12,"max_enemies":24,
+        "id":"studio","name":"Studio","video_limit_seconds":600,"target_class":"multi-platform",
+        "allowed_platforms":["android","web","windows","linux"],"max_episodes":12,"max_enemies":24,
         "max_vehicles":8,"max_workload_units":160,"max_world_scale":"large",
         "max_video_bytes":8*1024*1024*1024,
     },
