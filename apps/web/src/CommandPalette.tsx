@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 
-type View = "workspace" | "production" | "world" | "scene" | "ide" | "monetization";
+type View = "workspace" | "production" | "world" | "scene" | "ide" | "monetization" | "store";
 type Props = { selected: boolean; onNavigate: (view: View) => void; onHelp: () => void; onClose: () => void };
 
 export default function CommandPalette({ selected, onNavigate, onHelp, onClose }: Props) {
@@ -13,6 +13,7 @@ export default function CommandPalette({ selected, onNavigate, onHelp, onClose }
     { label: "Scene Editor", detail: "Place and edit scene objects", run: () => onNavigate("scene") },
     { label: "Internal IDE", detail: "Edit project source files", disabled: !selected, run: () => onNavigate("ide") },
     { label: "Monetization Center", detail: "Configure game add-ons", disabled: !selected, run: () => onNavigate("monetization") },
+    { label: "Store and Exports", detail: "Buy export bundles and advanced services", run: () => onNavigate("store") },
     { label: "Asset Collection Center", detail: "Jump to project assets", disabled: !selected, run: () => { onNavigate("production"); window.setTimeout(() => document.querySelector('[data-tour="asset-center"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); } },
     { label: "Shortcuts and help", detail: "Keyboard reference and guided tour", run: onHelp }
   ].filter(item => (item.label + " " + item.detail).toLowerCase().includes(query.toLowerCase())), [onHelp, onNavigate, query, selected]);
