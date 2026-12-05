@@ -30,6 +30,7 @@ from core.nexora_workspace.identity import (
 from core.execution_policy import is_local_compute_only_request, local_compute_block_payload
 from services.worker.local_security import verify_local_access_token
 from services.worker.workload_guard import require_device_profile
+from core.nexora_workspace.db import close_pool
 
 # Render is always a hosted control plane. Even an accidental environment
 # variable must never promote the cloud process into a local compute worker.
@@ -40,6 +41,12 @@ DATA = Path(os.environ.get("PGF_DATA_DIR", ".pgf-data")).resolve()
 manager = ProjectManager(DATA / "projects")
 jobs = JobRegistry()
 app = FastAPI(title="Procedural Game Foundry API", version="0.2.0", description="Model-free local-first game creation service")
+
+@app.on_event("shutdown")
+async def close_nexora_database_pool() -> None:
+    """Return PostgreSQL connections cleanly when a control-plane worker stops."""
+    close_pool()
+
 _default_auth_required = bool(os.environ.get("RENDER")) or os.environ.get("NEXORA_ENV", "").lower() == "production"
 AUTH_REQUIRED = os.environ.get("NEXORA_AUTH_REQUIRED", "true" if _default_auth_required else "false").lower() in {"1", "true", "yes"}
 os.environ["NEXORA_AUTH_REQUIRED"] = "true" if AUTH_REQUIRED else "false"
