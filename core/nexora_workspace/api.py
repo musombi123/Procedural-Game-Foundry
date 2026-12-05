@@ -384,7 +384,7 @@ def _asset_rows(folder: Path) -> list[dict]:
             })
     return output
 
-def _write_export_presets(game: Path, targets: list[tuple[str,str,str]], android: dict | None = None, preserve_existing: bool = False) -> dict[str, str]:
+def _write_export_presets(game: Path, targets: list[tuple[str,str,str]], android: dict | None = None, preserve_existing: bool = False, android_signing: dict[str, str] | None = None) -> dict[str, str]:
     android = android or {}
     preset_file = game / "export_presets.cfg"
     existing_text = preset_file.read_text(encoding="utf-8") if preserve_existing and preset_file.is_file() else ""
@@ -450,6 +450,12 @@ def _write_export_presets(game: Path, targets: list[tuple[str,str,str]], android
             }
             if artifact_format == "aab":
                 options["gradle_build/export_format"] = 1
+            if build_type == "release" and android_signing:
+                # These secrets are written only to the local export preset while
+                # Godot is running; the original preset is restored immediately.
+                options["keystore/release"] = android_signing["path"]
+                options["keystore/release_user"] = android_signing["alias"]
+                options["keystore/release_password"] = android_signing["password"]
             icon_id = android.get("icon_asset_id")
             if icon_id:
                 icon = next((item for item in AssetRegistry(game.parent / "assets").list() if item.get("asset_id") == icon_id), None)
@@ -648,7 +654,16 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 selected = [("Android","android",".aab")]
             else:
                 selected = [("Android","android",".apk")]
-        preset_names = _write_export_presets(game, selected, android, preserve_existing=imported_project)
+        android_signing = None
+        original_export_presets = None
+        export_presets_path = game / "export_presets.cfg"
+        if target == "android" and str((android or {}).get("build_type") or "debug").lower() == "release":
+            if not owner_id:
+                raise RuntimeError("The authenticated project owner is required for Android release signing.")
+            from services.worker.local_credentials import get_android_signing_credentials
+            android_signing = get_android_signing_credentials(folder, owner_id, project_id)
+            original_export_presets = export_presets_path.read_bytes() if export_presets_path.is_file() else None
+        preset_names = _write_export_presets(game, selected, android, preserve_existing=imported_project, android_signing=android_signing)
         if target == "android":
             _apply_android_orientation(game, android)
         output_records = []
@@ -663,9 +678,19 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             target_file = output / filename
             export_flag = "--export-debug" if target == "android" and str((android or {}).get("build_type") or "debug").lower() == "debug" else "--export-release"
             actual_preset = preset_names.get(platform, preset)
-            result = subprocess.run([exe,"--headless","--path",str(game),export_flag,actual_preset,str(target_file)],capture_output=True,text=True,timeout=1800)
+            try:
+                result = subprocess.run([exe,"--headless","--path",str(game),export_flag,actual_preset,str(target_file)],capture_output=True,text=True,timeout=1800)
+            finally:
+                # Never leave signing passwords in the project export preset.
+                if android_signing:
+                    if original_export_presets is not None:
+                        export_presets_path.write_bytes(original_export_presets)
+                    else:
+                        export_presets_path.unlink(missing_ok=True)
             if result.returncode != 0 or not target_file.exists():
                 detail = (result.stderr or result.stdout or "Godot did not produce an export file")[-3500:]
+                if android_signing:
+                    detail = detail.replace(android_signing["password"], "[redacted]")
                 raise RuntimeError(f"{platform} export failed. Check that the Godot {platform} export template and platform SDK are installed. {detail}")
 
             artifact_path = target_file
@@ -1244,11 +1269,8 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
             if str(android.get("artifact_format") or "apk").lower()=="aab" and str(android.get("build_type") or "debug").lower()!="release":
                 raise HTTPException(422,"AAB output requires a release build.")
             if str(android.get("build_type") or "debug").lower()=="release":
-                required={"GODOT_ANDROID_KEYSTORE_RELEASE_PATH","GODOT_ANDROID_KEYSTORE_RELEASE_USER","GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"}
-                missing=sorted(key for key in required if not os.environ.get(key))
-                if missing: raise HTTPException(409,"Android release signing is not configured on the NEXORA worker.")
-                if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
-                    raise HTTPException(409,"The configured Android release keystore file is unavailable on the NEXORA worker.")
+                from services.worker.local_credentials import get_android_signing_credentials
+                get_android_signing_credentials(folder, owner, pid)
         job_definition=__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target)
         reservation_id = None
         if kind == "build.export":
