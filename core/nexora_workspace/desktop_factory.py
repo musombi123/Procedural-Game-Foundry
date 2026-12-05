@@ -109,8 +109,14 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
     ios_unit = str(ads.get("ios_unit_id") or "").strip()
     if len(app_id) > 160 or len(android_unit) > 160 or len(ios_unit) > 160:
         raise ValueError("AdMob identifiers must be 160 characters or fewer.")
-    if provider == "admob" and not re.fullmatch(r"ca-app-pub-[0-9]{4,25}~[0-9]{4,25}", app_id):
-        raise ValueError("Enter a valid AdMob app ID before selecting AdMob.")
+    if provider == "admob":
+        if not re.fullmatch(r"ca-app-pub-[0-9]{4,25}~[0-9]{4,25}", app_id):
+            raise ValueError("Enter a valid AdMob app ID before selecting AdMob.")
+        unit_ids = [value for value in (android_unit, ios_unit) if value]
+        if not unit_ids:
+            raise ValueError("Enter at least one Android or iOS AdMob ad-unit ID.")
+        if any(not re.fullmatch(r"ca-app-pub-[0-9]{4,25}/[0-9]{4,25}", value) for value in unit_ids):
+            raise ValueError("Enter valid AdMob ad-unit IDs for the selected mobile platforms.")
 
     raw_subscriptions = payload.get("player_subscriptions", [])
     if not isinstance(raw_subscriptions, list) or len(raw_subscriptions) > 20:
