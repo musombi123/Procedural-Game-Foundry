@@ -33,6 +33,7 @@ from core.nexora_workspace.polyhaven_assets import auto_install_from_prompt
 from core.project_engine.models import ProjectCreate, SceneObject, WorldDocument
 from core.validation.validator import validate_project
 from services.worker.workload_guard import require_device_profile
+from core.nexora_workspace.commerce import reserve_export_credit, settle_export_credit
 
 _WRITE_LOCK = RLock()
 TEMPLATES = [
@@ -502,7 +503,7 @@ def _apply_android_orientation(game: Path, android: dict | None) -> None:
 def platform_label(platform: str) -> str:
     return {"windows":"Windows Desktop","linux":"Linux/X11","web":"Web","android":"Android"}[platform]
 
-def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, android: dict | None, manager: Any, jobs: Any) -> None:
+def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, android: dict | None, manager: Any, jobs: Any, owner_id: str | None = None, reservation_id: str | None = None) -> None:
     try:
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.RUNNING, progress=5, message="Preparing NEXORA production project")
         definition = manager.load(project_id)
@@ -699,8 +700,22 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 })
             output_records.append(artifact_record)
         _save_artifacts(folder, job_id, output_records)
-        jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.COMPLETED, progress=100, message="Platform export completed: " + ", ".join(item["filename"] for item in output_records), error=None)
+        billing_note = ""
+        if reservation_id and owner_id:
+            try:
+                settle_export_credit(owner_id, reservation_id, "consume")
+            except Exception:
+                # The credit remains reserved at the cloud control plane for
+                # reconciliation; never discard a successfully built artifact.
+                billing_note = " Export credit settlement is pending reconciliation."
+        jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.COMPLETED, progress=100, message="Platform export completed: " + ", ".join(item["filename"] for item in output_records) + billing_note, error=None)
     except Exception as exc:
+        if reservation_id and owner_id:
+            try:
+                settle_export_credit(owner_id, reservation_id, "refund")
+            except Exception:
+                # A failed settlement leaves the credit reserved, not spendable.
+                pass
         jobs.update(job_id, state=__import__("core.orchestration.jobs",fromlist=["JobState"]).JobState.FAILED, progress=100, message="NEXORA production job failed", error=str(exc))
 
 def _run_workspace_video_analysis(job_id: str, folder: Path, jobs: Any) -> None:
@@ -1238,10 +1253,23 @@ def register_nexora_workspace_routes(app: Any, manager: Any, jobs: Any) -> None:
                 if missing: raise HTTPException(409,"Android release signing is not configured on the NEXORA worker.")
                 if not Path(os.environ["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]).is_file():
                     raise HTTPException(409,"The configured Android release keystore file is unavailable on the NEXORA worker.")
-        job=jobs.add(__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target))
-        job_root=folder/"workspace_jobs"; job_root.mkdir(exist_ok=True)
-        (job_root/f"{job.id}.owner.json").write_text(json.dumps({"user_id":owner},indent=2),encoding="utf-8")
-        background.add_task(_run_workspace_job,job.id,pid,kind,target,payload.get("android"),manager,jobs)
+        job=__import__("core.orchestration.jobs",fromlist=["Job"]).Job.create(pid, kind=kind, target=target)
+        reservation_id = None
+        if kind == "build.export":
+            reservation = reserve_export_credit(owner, pid, target, job.id)
+            reservation_id = str(reservation.get("reservation_id") or "")
+            if not reservation_id:
+                raise HTTPException(503, "NEXORA could not reserve an export credit. No build was started.")
+        try:
+            jobs.add(job)
+            job_root=folder/"workspace_jobs"; job_root.mkdir(exist_ok=True)
+            (job_root/f"{job.id}.owner.json").write_text(json.dumps({"user_id":owner,"billing_reservation_id":reservation_id},indent=2),encoding="utf-8")
+            background.add_task(_run_workspace_job,job.id,pid,kind,target,payload.get("android"),manager,jobs,owner,reservation_id)
+        except Exception:
+            if reservation_id:
+                try: settle_export_credit(owner,reservation_id,"refund")
+                except Exception: pass
+            raise
         return {**job.as_dict(),"state":job.state.value.lower(),"artifacts":[]}
 
     @router.get("/api/v1/workspace/projects/{pid}/jobs")
