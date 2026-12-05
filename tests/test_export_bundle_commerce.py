@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+from core.nexora_workspace import commerce
+from core.nexora_workspace.creator_workflow import _assert_entitled
+from core.nexora_workspace.desktop_factory import validate_monetization_manifest
+
+
+@pytest.fixture
+def local_commerce(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("NEXORA_DATABASE_URL", raising=False)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("NEXORA_ENV", raising=False)
+    monkeypatch.setenv("NEXORA_COMMERCE_DIR", str(tmp_path / "commerce"))
+    monkeypatch.setenv("NEXORA_POCHI_MERCHANT_NUMBER", "0712345678")
+    monkeypatch.setenv("NEXORA_EXPORT_BUNDLE_PRICES_KES", '{"starter":499,"creator":799,"studio":1499}')
+    monkeypatch.setenv("NEXORA_ADVANCED_SERVICE_PRICES_KES", '{"advanced_services":399}')
+    monkeypatch.setenv("NEXORA_PAYMENT_VERIFICATION_SECRET", "test-merchant-secret")
+    return tmp_path / "commerce"
+
+
+def test_export_bundle_catalog_has_credits_and_optional_service_prices(local_commerce):
+    catalog = commerce._catalog()
+    assert [item["export_credits"] for item in catalog["export_bundles"]] == [3, 5, 10]
+    assert [item["price_kes"] for item in catalog["export_bundles"]] == [499, 799, 1499]
+    assert catalog["advanced_services"][0]["price_kes"] == 399
+    assert catalog["policy"]["projects_expire_with_subscription"] is False
+    assert catalog["policy"]["credit_consumed_when"] == "platform export completes successfully"
+
+
+def test_pochi_purchase_is_not_unlocked_by_customer_receipt_alone(local_commerce):
+    checkout = commerce._payment_create("creator-1", commerce.CommerceCheckout(
+        product_type="export_bundle", product_id="starter", payer_phone="0712345678"
+    ))
+    claimed = commerce._payment_claim("creator-1", checkout["payment_id"], commerce.PaymentClaim(
+        mpesa_receipt="QWE123456", paid_amount_kes=499, payer_phone="0712345678"
+    ))
+    assert claimed["status"] == "claimed"
+    assert commerce._account("creator-1")["export_credits"] == 0
+
+    verified = commerce._payment_verify(checkout["payment_id"], commerce.MerchantVerification(
+        mpesa_receipt="QWE123456", paid_amount_kes=499
+    ))
+    assert verified["verified"] is True
+    assert commerce._account("creator-1")["export_credits"] == 3
+
+
+def test_export_credit_is_reserved_consumed_once_and_idempotently(local_commerce):
+    checkout = commerce._payment_create("creator-1", commerce.CommerceCheckout(
+        product_type="export_bundle", product_id="starter", payer_phone="0712345678"
+    ))
+    commerce._payment_claim("creator-1", checkout["payment_id"], commerce.PaymentClaim(
+        mpesa_receipt="QWE123456", paid_amount_kes=499, payer_phone="0712345678"
+    ))
+    commerce._payment_verify(checkout["payment_id"], commerce.MerchantVerification(
+        mpesa_receipt="QWE123456", paid_amount_kes=499
+    ))
+
+    reservation = commerce.reserve_export_credit("creator-1", "game-1", "android", "job-1")
+    assert reservation["credits_remaining"] == 2
+    assert commerce.reserve_export_credit("creator-1", "game-1", "android", "job-1")["idempotent"] is True
+    settled = commerce.settle_export_credit("creator-1", reservation["reservation_id"], "consume")
+    assert settled["status"] == "consumed"
+    assert commerce._account("creator-1")["export_credits"] == 2
+    assert commerce.settle_export_credit("creator-1", reservation["reservation_id"], "consume")["idempotent"] is True
+
+
+def test_failed_export_refunds_reserved_credit_and_unpaid_creator_is_blocked(local_commerce):
+    with pytest.raises(HTTPException) as blocked:
+        commerce.reserve_export_credit("creator-1", "game-1", "web", "job-blocked")
+    assert blocked.value.status_code == 402
+
+    checkout = commerce._payment_create("creator-1", commerce.CommerceCheckout(
+        product_type="export_bundle", product_id="starter", payer_phone="0712345678"
+    ))
+    commerce._payment_claim("creator-1", checkout["payment_id"], commerce.PaymentClaim(
+        mpesa_receipt="QWE123456", paid_amount_kes=499, payer_phone="0712345678"
+    ))
+    commerce._payment_verify(checkout["payment_id"], commerce.MerchantVerification(
+        mpesa_receipt="QWE123456", paid_amount_kes=499
+    ))
+    reservation = commerce.reserve_export_credit("creator-1", "game-1", "web", "job-2")
+    refunded = commerce.settle_export_credit("creator-1", reservation["reservation_id"], "refund")
+    assert refunded["status"] == "refunded"
+    assert refunded["credits_remaining"] == 3
+
+
+def test_advanced_service_starts_only_after_merchant_verification(local_commerce):
+    checkout = commerce._payment_create("creator-1", commerce.CommerceCheckout(
+        product_type="advanced_service", product_id="advanced_services", payer_phone="0712345678"
+    ))
+    commerce._payment_claim("creator-1", checkout["payment_id"], commerce.PaymentClaim(
+        mpesa_receipt="ASD123456", paid_amount_kes=399, payer_phone="0712345678"
+    ))
+    assert commerce.has_advanced_subscription("creator-1") is False
+    commerce._payment_verify(checkout["payment_id"], commerce.MerchantVerification(
+        mpesa_receipt="ASD123456", paid_amount_kes=399
+    ))
+    assert commerce.has_advanced_subscription("creator-1") is True
+
+
+def test_creator_flow_workload_presets_no_longer_require_a_subscription():
+    assert _assert_entitled(None, "creator-1", "basic") == {
+        "status": "included", "plan": "basic", "billing_model": "export_bundle"
+    }
+
+
+def test_player_subscription_manifest_validates_owned_products():
+    manifest = validate_monetization_manifest({
+        "addons": {"in_app_purchases": True},
+        "player_subscriptions": [
+            {"product_id": "com.studio.game.premium", "display_name": "Premium Player",
+             "billing_period": "monthly", "price_label": "KES 199 / month"}
+        ],
+    })
+    assert manifest["player_subscriptions"][0]["product_id"] == "com.studio.game.premium"
+    assert manifest["integrations"]["player_subscriptions"] == "store_billing_sdk_required"
+
+
+def test_player_subscription_products_require_in_app_purchase_addon():
+    with pytest.raises(ValueError, match="Enable in-app purchases"):
+        validate_monetization_manifest({
+            "player_subscriptions": [
+                {"product_id": "com.studio.game.premium", "display_name": "Premium Player"}
+            ]
+        })
