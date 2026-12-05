@@ -883,6 +883,28 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             _atomic_json(game_folder / "nexora_monetization.json", manifest)
         return {"saved": True, "manifest": manifest, "runtime_manifest_written": game_folder.is_dir(), "execution": "configuration_only"}
 
+    @router.get("/projects/{pid}/publishing/android-signing")
+    def get_android_signing_setup(pid: str, request: Request):
+        folder = _project_folder(manager, pid, request)
+        from services.worker.local_credentials import android_signing_status
+        return android_signing_status(folder)
+
+    @router.post("/projects/{pid}/publishing/android-signing")
+    def save_android_signing_setup(pid: str, payload: dict, request: Request):
+        folder = _project_folder(manager, pid, request)
+        owner_id = _owner_id(request)
+        if payload.get("confirm_secure_storage") is not True:
+            raise HTTPException(403, "Confirm that the signing password may be stored in this computer's operating-system credential vault.")
+        from services.worker.local_credentials import save_android_signing_credentials
+        return save_android_signing_credentials(folder, owner_id, pid, payload)
+
+    @router.delete("/projects/{pid}/publishing/android-signing")
+    def remove_android_signing_setup(pid: str, request: Request):
+        folder = _project_folder(manager, pid, request)
+        owner_id = _owner_id(request)
+        from services.worker.local_credentials import delete_android_signing_credentials
+        return delete_android_signing_credentials(folder, owner_id, pid)
+
     @router.get("/projects/{pid}/levels")
     def list_project_levels(pid: str, request: Request):
         folder = _project_folder(manager, pid, request)
