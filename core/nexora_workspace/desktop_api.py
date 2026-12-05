@@ -564,7 +564,7 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
     @router.get("/api/v1/desktop/projects/{pid}/credentials/android-signing")
     def get_android_signing_credentials(pid: str, request: FastAPIRequest):
         folder, _, owner_id = _project(manager, pid, request)
-        env = get_android_release_signing_environment(folder, owner_id)
+        env = get_android_release_signing_environment(folder, owner_id, pid)
         metadata_path = folder / ".nexora" / "publishing.json"
         try:
             metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
