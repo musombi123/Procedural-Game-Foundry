@@ -614,6 +614,8 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
         except Exception as exc:
             try: temporary.unlink(missing_ok=True)
             except OSError: pass
+            try: destination.unlink(missing_ok=True)
+            except OSError: pass
             raise HTTPException(503, "The keystore could not be stored securely on this computer.") from exc
         metadata_path = folder / ".nexora" / "publishing.json"
         try:
@@ -622,7 +624,17 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             metadata = {}
         metadata["android_signing"] = {"configured": True, "keystore_path": str(destination), "keystore_filename": filename,
                                        "key_alias": key_alias, "sha256": hashlib.sha256(data).hexdigest(), "updated_at": datetime.now(timezone.utc).isoformat()}
-        _atomic_json(metadata_path, metadata)
+        try:
+            _atomic_json(metadata_path, metadata)
+        except Exception as exc:
+            try:
+                import keyring
+                keyring.delete_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android")
+            except Exception:
+                pass
+            try: destination.unlink(missing_ok=True)
+            except OSError: pass
+            raise HTTPException(503, "The project signing record could not be saved. No signing credentials were retained.") from exc
         return {"configured": True, "keystore_filename": filename, "key_alias": key_alias, "vault": "operating_system_credential_vault", "secrets_returned": False}
 
     @router.delete("/api/v1/desktop/projects/{pid}/credentials/android-signing")
