@@ -87,7 +87,7 @@ export default function PCConnectionCard({ onConnected }: { onConnected?: () => 
     <div className="pc-connect-copy">
       <small>LOCAL COMPUTE · DEVICE STATUS</small>
       <h3 id="pc-connect-title">Connect your PC</h3>
-      <p>Heavy processing runs on your own computer through the loopback-only Local Agent. Project files stay in the local project folder.</p>
+      <p>Media inspection, Blender generation and Godot builds run on this computer. Source video is sent to the paired local Agent, not the hosted NEXORA API.</p>
       <div className="pc-connect-status" role="status"><span className={"pc-led " + (state === "connected" ? "online" : state === "permission" ? "warning" : "")}/>{state === "connected" ? "Connected" : state === "permission" ? "Permission needed" : agent === "offline" ? "Not connected · PC app not detected" : "Not connected"}</div>
       <label className="pc-token-label">Paired Local Agent token
         <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="Paste your PC pairing token" autoComplete="off"/>

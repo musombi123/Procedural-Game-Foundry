@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 
-type View = "workspace" | "world" | "scene" | "ide" | "monetization";
+type View = "workspace" | "production" | "world" | "scene" | "ide" | "monetization";
 type Props = { selected: boolean; onNavigate: (view: View) => void; onHelp: () => void; onClose: () => void };
 
 export default function CommandPalette({ selected, onNavigate, onHelp, onClose }: Props) {
@@ -8,11 +8,12 @@ export default function CommandPalette({ selected, onNavigate, onHelp, onClose }
   const [active, setActive] = useState(0);
   const commands = useMemo(() => [
     { label: "Overview / Home", detail: "Open project workspace", run: () => onNavigate("workspace") },
+    { label: "Production", detail: "Story, media, stages and project assets", disabled: !selected, run: () => onNavigate("production") },
     { label: "World Foundry", detail: "Terrain and environment tools", run: () => onNavigate("world") },
     { label: "Scene Editor", detail: "Place and edit scene objects", run: () => onNavigate("scene") },
     { label: "Internal IDE", detail: "Edit project source files", disabled: !selected, run: () => onNavigate("ide") },
     { label: "Monetization Center", detail: "Configure game add-ons", disabled: !selected, run: () => onNavigate("monetization") },
-    { label: "Asset Collection Center", detail: "Jump to project assets", run: () => { onNavigate("workspace"); window.setTimeout(() => document.querySelector('[data-tour="asset-center"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } },
+    { label: "Asset Collection Center", detail: "Jump to project assets", disabled: !selected, run: () => { onNavigate("production"); window.setTimeout(() => document.querySelector('[data-tour="asset-center"]')?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); } },
     { label: "Shortcuts and help", detail: "Keyboard reference and guided tour", run: onHelp }
   ].filter(item => (item.label + " " + item.detail).toLowerCase().includes(query.toLowerCase())), [onHelp, onNavigate, query, selected]);
   useEffect(() => setActive(0), [query]);

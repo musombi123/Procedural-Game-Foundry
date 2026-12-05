@@ -6,16 +6,16 @@ export type TourStep = {
   action?: string;
 };
 
-export const NEXORA_TOUR_VERSION = 1;
+export const NEXORA_TOUR_VERSION = 2;
 
 export const NEXORA_TOUR: TourStep[] = [
-  { id: "welcome", title: "Welcome to NEXORA", body: "Turn your idea into a playable game. This short tour shows the current workspace and the path from source media to a build.", target: '[data-tour="workspace-home"]' },
-  { id: "connect", title: "Connect your PC", body: "NEXORA's Local Agent runs heavy processing on your computer. Connect the Local Agent before starting device-side work. Device access and hardware readiness are shown by the agent; no permission is granted silently.", target: '[data-tour="connect-pc"] .button.primary' },
-  { id: "video", title: "Add your video", body: "If you have not created a project, use the highlighted action first. Then choose a video in Movie → playable game. The selected file is sent to your connected local Foundry engine for processing.", target: '[data-tour="upload-video"]' },
-  { id: "assets", title: "Character and assets", body: "The production panels build your player, environment, actors and props. Generated and uploaded files are collected in Asset Collection Center.", target: '[data-tour="asset-center"]' },
-  { id: "pipeline", title: "Follow the pipeline", body: "Work through analysis, player, environment, actors and props, audio, gameplay, and assembly. Review-gated stages keep approvals visible.", target: '[data-tour="pipeline"]' },
-  { id: "preview", title: "Preview and test", body: "Open World Foundry or Scene Editor to inspect the 3D world, place objects, adjust terrain and enter the playable preview.", target: '[data-tour="world-nav"]' },
-  { id: "levels", title: "Build more levels", body: "The current frontend does not yet include a multi-level manager. World Foundry edits the current scene; Level 2 and later need a dedicated level workflow.", target: '[data-tour="levels"]' },
-  { id: "export", title: "Export and monetization", body: "The Export Center and Android/PC export selector are not yet exposed in this frontend. NEXORA's stated starting price is KES 499, but live quotes and checkout are not connected. Monetization Center stores configuration only; platform SDKs and billing are not active.", target: '[data-tour="monetization"]' },
-  { id: "help", title: "Plans, support and help", body: "Help & Shortcuts contains keyboard guidance and the tour replay action. Plan, payment and support links are not yet surfaced in this workspace. You can now start building.", target: '[data-tour="help-nav"]' }
+  { id: "welcome", title: "Welcome to NEXORA", body: "NEXORA turns an idea, story or optional movie clip into a playable game. Overview is for projects; Production is where the game is made.", target: '[data-tour="workspace-home"]' },
+  { id: "connect", title: "Connect your PC", body: "Media inspection, Blender generation and Godot builds run on your computer through the Local Agent. Review the hardware checks and explicitly connect this PC.", target: '[data-tour="connect-pc"] .button.primary' },
+  { id: "project", title: "Create your project", body: "Give the game a name and create a local project workspace. Your project files are created on this computer.", target: '[data-tour="new-project"]' },
+  { id: "production", title: "Open Production", body: "Production contains the story editor, optional movie upload, review-gated stages and Asset Collection Center.", target: '[data-tour="production-nav"]' },
+  { id: "video", title: "Add an optional movie clip", body: "Choose a movie only when you want movie-first or guided creation. The file is sent to the paired local Foundry engine, not the hosted NEXORA API.", target: '[data-tour="upload-video"]' },
+  { id: "pipeline", title: "Follow the production stages", body: "Review each stage before approving the next one: player, environment, actors and props, audio, gameplay, then assembly and QA.", target: '[data-tour="pipeline"]' },
+  { id: "preview", title: "Preview and test", body: "Open World Foundry to shape terrain, or Scene Editor to place objects. Your scene and build jobs stay on this PC.", target: '[data-tour="world-nav"]' },
+  { id: "export", title: "Monetization and release", body: "Monetization settings are available for each project. The durable cloud finished-game publishing service is not enabled yet, so do not mistake a local export for a hosted release.", target: '[data-tour="monetization"]' },
+  { id: "help", title: "Help and shortcuts", body: "Use Help & Shortcuts to replay this tour and review keyboard controls. You are ready to start creating.", target: '[data-tour="help-nav"]' }
 ];
