@@ -148,7 +148,7 @@ def test_capacity_presets_do_not_restrict_export_platform(plan, platform, target
         platform=platform,
         target_class=target_class,
         title="Cross-platform game",
-        episodes=[{}],
+        episodes=[{"id": "episode-1", "title": "Opening"}],
     )
     result = _validate_plan(document)
     assert result["plan"] == plan
