@@ -330,6 +330,7 @@ def test_monetization_manifest_requires_addon_provider_and_valid_admob_id():
         "ads": {
             "provider": "admob",
             "app_id": "ca-app-pub-1234567890123456~1234567890",
+            "android_unit_id": "ca-app-pub-1234567890123456/1234567890",
             "placements": ["rewarded_continue", "banner_menu"],
         },
     }
