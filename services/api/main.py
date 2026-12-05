@@ -684,6 +684,7 @@ def run_movie_analysis(pid: str, background: BackgroundTasks):
 
 def run_movie_analysis_job(job_id: str, folder: Path):
     try:
+        jobs.checkpoint(job_id)
         jobs.update(job_id, state=JobState.RUNNING, progress=5, message="Starting local media analysis")
         result = analyze_project(folder, checkpoint=lambda: jobs.checkpoint(job_id))
         jobs.update(job_id, state=JobState.COMPLETED, progress=100,
