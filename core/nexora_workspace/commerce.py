@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 from urllib.request import Request as UrlRequest, urlopen
 from uuid import uuid4
 
+from core.nexora_workspace.db import get_connection, release_connection
+
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -79,52 +81,73 @@ def _connect():
     if not _database_url():
         return None
     try:
-        import psycopg
-        return psycopg.connect(_database_url())
-    except ImportError as exc:
-        raise HTTPException(503, "PostgreSQL driver is missing from the NEXORA commerce service.") from exc
+        return get_connection(_database_url())
     except Exception as exc:
-        raise HTTPException(503, "NEXORA commerce database is unavailable.") from exc
+        raise HTTPException(503, "NEXORA commerce database is unavailable or its connection pool is exhausted.") from exc
+
+
+_COMMERCE_SCHEMA_LOCK = RLock()
+_COMMERCE_SCHEMA_READY = False
 
 
 def _ensure_schema(conn) -> None:
-    with conn.cursor() as cur:
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS nexora_commerce_payments (
-          payment_id TEXT PRIMARY KEY, reference TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL,
-          product_type TEXT NOT NULL, product_id TEXT NOT NULL, amount_kes INTEGER NOT NULL,
-          payer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-          receipt_code TEXT UNIQUE, paid_amount_kes INTEGER, expires_at TIMESTAMPTZ NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), claimed_at TIMESTAMPTZ, verified_at TIMESTAMPTZ
-        )
-        """)
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS nexora_export_balances (
-          user_id TEXT PRIMARY KEY, credits INTEGER NOT NULL DEFAULT 0 CHECK (credits >= 0),
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-        """)
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS nexora_export_ledger (
-          entry_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL,
-          entry_type TEXT NOT NULL, reference TEXT NOT NULL, project_id TEXT, platform TEXT,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-        """)
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS nexora_advanced_subscriptions (
-          user_id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
-          payment_reference TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-        """)
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS nexora_export_reservations (
-          reservation_id TEXT PRIMARY KEY, job_id TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL,
-          project_id TEXT NOT NULL, platform TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'reserved',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), settled_at TIMESTAMPTZ
-        )
-        """)
-
+    """Initialize commerce tables once per process, not on every billing request."""
+    global _COMMERCE_SCHEMA_READY
+    if _COMMERCE_SCHEMA_READY:
+        return
+    with _COMMERCE_SCHEMA_LOCK:
+        if _COMMERCE_SCHEMA_READY:
+            return
+        try:
+            with conn.cursor() as cur:
+                # The advisory lock prevents simultaneous first requests on
+                # separate API workers from racing through schema creation.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("nexora-commerce-schema-v1",))
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS nexora_commerce_payments (
+                  payment_id TEXT PRIMARY KEY, reference TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL,
+                  product_type TEXT NOT NULL, product_id TEXT NOT NULL, amount_kes INTEGER NOT NULL,
+                  payer_phone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                  receipt_code TEXT UNIQUE, paid_amount_kes INTEGER, expires_at TIMESTAMPTZ NOT NULL,
+                  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), claimed_at TIMESTAMPTZ, verified_at TIMESTAMPTZ
+                )
+                """)
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS nexora_export_balances (
+                  user_id TEXT PRIMARY KEY, credits INTEGER NOT NULL DEFAULT 0 CHECK (credits >= 0),
+                  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """)
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS nexora_export_ledger (
+                  entry_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL,
+                  entry_type TEXT NOT NULL, reference TEXT NOT NULL, project_id TEXT, platform TEXT,
+                  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """)
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS nexora_advanced_subscriptions (
+                  user_id TEXT PRIMARY KEY, status TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
+                  payment_reference TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """)
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS nexora_export_reservations (
+                  reservation_id TEXT PRIMARY KEY, job_id TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL,
+                  project_id TEXT NOT NULL, platform TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'reserved',
+                  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), settled_at TIMESTAMPTZ
+                )
+                """)
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_nexora_payments_user_status ON nexora_commerce_payments(user_id,status)")
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_nexora_ledger_user_created ON nexora_export_ledger(user_id,created_at DESC)")
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_nexora_reservations_user_status ON nexora_export_reservations(user_id,status)")
+            # Commit DDL independently. A later request failure must not leave
+            # the process believing an uncommitted schema exists.
+            conn.commit()
+            _COMMERCE_SCHEMA_READY = True
+        except Exception:
+            conn.rollback()
+            raise
 
 def _prices(env_key: str, allowed: set[str]) -> dict[str, int]:
     raw = os.environ.get(env_key, "").strip()
@@ -278,7 +301,7 @@ def reserve_export_credit(user_id: str, project_id: str, platform: str, job_id: 
             conn.rollback()
             raise HTTPException(503, "Could not reserve an export credit. Retry after checking your billing connection.") from exc
         finally:
-            conn.close()
+            release_connection(conn)
     with COMMERCE_LOCK:
         data = _json_read()
         prior = next((item for item in data["reservations"].values() if item["job_id"] == job_id), None)
@@ -335,7 +358,7 @@ def settle_export_credit(user_id: str, reservation_id: str, outcome: str) -> dic
             conn.rollback()
             raise HTTPException(503, "Could not settle the export credit. The reservation is held safely for reconciliation.") from exc
         finally:
-            conn.close()
+            release_connection(conn)
     with COMMERCE_LOCK:
         data = _json_read()
         item = data["reservations"].get(reservation_id)
@@ -392,7 +415,7 @@ def _account(user_id: str) -> dict[str, Any]:
             conn.commit()
             return {"export_credits": credits, "advanced_services": subscription}
         finally:
-            conn.close()
+            release_connection(conn)
     data = _json_read()
     credits = int(data["balances"].get(user_id, 0))
     sub = data["subscriptions"].get(user_id)
@@ -440,7 +463,7 @@ def _payment_create(user_id: str, payload: CommerceCheckout) -> dict[str, Any]:
                             (payment_id, reference, user_id, payload.product_type, payload.product_id, record["amount_kes"], payload.payer_phone, expires_at))
             conn.commit()
         finally:
-            conn.close()
+            release_connection(conn)
     else:
         with COMMERCE_LOCK:
             data = _json_read()
@@ -469,7 +492,7 @@ def _payment_get(payment_id: str) -> dict[str, Any] | None:
             keys = ["payment_id","reference","user_id","product_type","product_id","amount_kes","payer_phone","status","receipt_code","paid_amount_kes","expires_at","created_at"]
             return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in zip(keys, row)}
         finally:
-            conn.close()
+            release_connection(conn)
     data = _json_read()
     return next((item for item in data["payments"] if item["payment_id"] == payment_id), None)
 
@@ -501,7 +524,7 @@ def _payment_claim(user_id: str, payment_id: str, payload: PaymentClaim) -> dict
             conn.rollback()
             raise
         finally:
-            conn.close()
+            release_connection(conn)
     with COMMERCE_LOCK:
         data = _json_read()
         record = next((item for item in data["payments"] if item["payment_id"] == payment_id and item["user_id"] == user_id), None)
@@ -573,7 +596,7 @@ def _payment_verify(payment_id: str, payload: MerchantVerification) -> dict[str,
             conn.rollback()
             raise
         finally:
-            conn.close()
+            release_connection(conn)
     with COMMERCE_LOCK:
         data = _json_read()
         record = next((item for item in data["payments"] if item["payment_id"] == payment_id), None)
