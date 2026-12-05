@@ -864,6 +864,16 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             manifest = validate_monetization_manifest(payload)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        # Optional service subscriptions grant access to advanced integrations.
+        # Disabling a feature or editing other project settings remains free.
+        owner_id = _owner_id(request)
+        addons = manifest.get("addons", {})
+        if addons.get("analytics"):
+            from services.worker.commerce_client import require_service_access
+            require_service_access(owner_id, "analytics_plus")
+        if any(addons.get(key) for key in ("rewarded_ads", "in_app_purchases", "premium_content")):
+            from services.worker.commerce_client import require_service_access
+            require_service_access(owner_id, "advanced_monetization")
         path = folder / ".nexora" / "monetization.json"
         _atomic_json(path, manifest)
         game_folder = folder / "game"
