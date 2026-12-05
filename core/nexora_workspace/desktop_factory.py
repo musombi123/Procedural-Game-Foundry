@@ -887,7 +887,7 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
     def get_android_signing_setup(pid: str, request: Request):
         folder = _project_folder(manager, pid, request)
         from services.worker.local_credentials import android_signing_status
-        return android_signing_status(folder)
+        return android_signing_status(folder, _owner_id(request), pid)
 
     @router.post("/projects/{pid}/publishing/android-signing")
     def save_android_signing_setup(pid: str, payload: dict, request: Request):
