@@ -4,7 +4,7 @@ import { localAgentBase } from "./localAgentFetch";
 
 type TourRecord = { version: number; completed: boolean; skipped: boolean; last_step: number };
 type Props = { onStart?: () => void };
-const LOCAL_KEY = "nexora:guided-tour:v1";
+const LOCAL_KEY = "nexora:guided-tour:v2";
 const API = localAgentBase(import.meta.env.VITE_NEXORA_LOCAL_AGENT);
 const TOKEN_KEY = "nexora:local-agent-token";
 const ACCOUNT_TOKEN_KEY = "nexora_access_token";
