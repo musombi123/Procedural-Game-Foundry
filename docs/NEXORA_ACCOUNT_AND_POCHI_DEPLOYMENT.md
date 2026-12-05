@@ -10,7 +10,7 @@ Configure these on the NEXORA API service (not on the RevelaCode backend):
 | --- | --- |
 | `NEXORA_DATABASE_URL` | Private Neon PostgreSQL connection string. This is required for account sessions, payments and entitlements. |
 | `NEXORA_AUTH_REQUIRED` | Set to `true` in production. |
-| `NEXORA_POCHI_MERCHANT_NUMBER` | `0742466828` — the NEXORA Pochi la Biashara receiving number supplied by the owner. |
+| `NEXORA_POCHI_MERCHANT_NUMBER` | The NEXORA Pochi la Biashara receiving number explicitly confirmed by the account owner. |
 | `NEXORA_EXPORT_BUNDLE_PRICES_KES` | JSON object with positive KES prices for starter, creator and studio export bundles. Leave unset until prices are approved; checkout remains disabled. |
 | `NEXORA_ADVANCED_SERVICE_PRICES_KES` | JSON object with a positive KES price for advanced_services (a 30-day optional pass). Leave unset until approved. |
 | `NEXORA_PAYMENT_VERIFICATION_SECRET` | High-entropy secret held only by the NEXORA server/operator. |
@@ -19,11 +19,9 @@ Configure these on the NEXORA API service (not on the RevelaCode backend):
 
 Use the Neon connection string in a private Render environment variable. Never put credentials, merchant secrets or the connection string in Vite's `.env.production`, frontend source, a public repository, or the browser.
 
-Set the NEXORA Render environment variable to this exact string value (preserve the leading zero):
+Set `NEXORA_POCHI_MERCHANT_NUMBER` on the NEXORA API service to the exact Pochi la Biashara number confirmed by the owner, preserving any leading zero.
 
-`NEXORA_POCHI_MERCHANT_NUMBER=0742466828`
-
-The number is a customer-facing payment destination. Do not put it in Vite frontend source or use it as a secret.
+The number is a customer-facing payment destination. Do not put it in Vite frontend source or treat it as an authentication secret.
 
 Set the price maps only after approving the actual KES prices. Accepted structures are:
 
