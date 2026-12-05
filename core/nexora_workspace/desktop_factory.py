@@ -184,7 +184,15 @@ def get_android_release_signing_environment(folder: Path, owner_id: str, project
         record = settings.get("android_signing", {})
         keystore_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
         alias = str(record.get("key_alias") or "").strip()
-        if not record.get("configured") or not keystore_path.is_file() or not alias:
+        project_key = hashlib.sha256(str(project_id or folder.name).encode("utf-8")).hexdigest()[:24]
+        owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
+        agent_root = Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve()
+        expected_root = (agent_root / "credentials" / owner_key).resolve()
+        if (
+            not record.get("configured") or not keystore_path.is_file() or not alias
+            or keystore_path.parent != expected_root
+            or keystore_path.name not in {project_key + ".jks", project_key + ".keystore"}
+        ):
             return None
         import keyring
         if keyring.get_keyring().priority <= 0:
