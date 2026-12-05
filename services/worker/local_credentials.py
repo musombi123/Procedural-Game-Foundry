@@ -1,6 +1,7 @@
 """Creator-owned signing credentials stored in the operating-system vault."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 
 
 SERVICE_NAME = "NEXORA Android signing"
@@ -191,3 +192,83 @@ def delete_android_signing_credentials(folder: Path, owner_id: str, project_id: 
     except (OSError, ValueError, TypeError) as exc:
         raise HTTPException(500, "NEXORA could not remove the local signing configuration.") from exc
     return {"configured": False, "password_deleted_from_vault": True}
+
+
+async def save_android_signing_upload(folder: Path, owner_id: str, project_id: str,
+                                      upload: UploadFile, key_alias: str,
+                                      keystore_password: str) -> dict[str, Any]:
+    """Store a creator-supplied keystore locally and keep its password in OS keyring."""
+    filename = Path(str(upload.filename or "android-signing.jks")).name
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".jks", ".keystore"}:
+        raise HTTPException(415, "Upload a Java Android keystore file ending in .jks or .keystore.")
+    raw = await upload.read(20 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(413, "The Android keystore file must be between 1 byte and 20 MiB.")
+    root = Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve()
+    account_hash = hashlib.sha256(_account_key(owner_id, project_id).encode("utf-8")).hexdigest()
+    credential_dir = root / "secure-credentials" / account_hash
+    credential_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(credential_dir, 0o700)
+    except OSError:
+        pass
+    target = credential_dir / ("android-signing" + suffix)
+    temporary = credential_dir / (".android-signing-" + os.urandom(8).hex() + suffix)
+    try:
+        temporary.write_bytes(raw)
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        validated = validate_android_signing_file(str(temporary), key_alias, keystore_password)
+        temporary.replace(target)
+    except HTTPException:
+        temporary.unlink(missing_ok=True)
+        raise
+    except OSError as exc:
+        temporary.unlink(missing_ok=True)
+        raise HTTPException(500, "NEXORA could not store the keystore securely on this computer.") from exc
+    finally:
+        raw = b""
+        await upload.close()
+
+    vault = _keyring()
+    account = _account_key(owner_id, project_id)
+    try:
+        vault.set_password(SERVICE_NAME, account, json.dumps({"keystore_password": keystore_password}))
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(503, "NEXORA could not save the signing password in this computer's secure credential vault.") from exc
+
+    metadata = {
+        "schema_version": 1,
+        "android": {
+            "configured": True,
+            "keystore_path": str(target),
+            "key_alias": str(key_alias).strip(),
+            "credential_storage": "local_keystore_and_operating_system_vault",
+            "configured_at": datetime.now(timezone.utc).isoformat(),
+        },
+    }
+    config = folder / ".nexora" / "publishing.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    staging = config.with_suffix(".json.tmp")
+    try:
+        staging.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        staging.replace(config)
+    except OSError as exc:
+        target.unlink(missing_ok=True)
+        try:
+            vault.delete_password(SERVICE_NAME, account)
+        except Exception:
+            pass
+        raise HTTPException(500, "NEXORA could not save the non-secret publishing configuration.") from exc
+    return {
+        "configured": True,
+        "keystore_filename": target.name,
+        "key_alias": str(key_alias).strip(),
+        "credential_storage": "local_keystore_and_operating_system_vault",
+        "password_saved": True,
+        "password_exposed": False,
+    }
