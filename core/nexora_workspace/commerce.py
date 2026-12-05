@@ -26,6 +26,27 @@ EXPORT_BUNDLES: dict[str, dict[str, Any]] = {
 }
 
 ADVANCED_SERVICES: dict[str, dict[str, Any]] = {
+    "creator_flow_standard": {
+        "id": "creator_flow_standard",
+        "name": "Creator Flow Standard",
+        "billing_period": "30 days",
+        "description": "Extended story and movie workflows, more episodes and a larger production allowance.",
+        "features": ["creator-flow-standard", "extended-media-duration", "expanded-production-capacity"],
+    },
+    "creator_flow_pro": {
+        "id": "creator_flow_pro",
+        "name": "Creator Flow Pro",
+        "billing_period": "30 days",
+        "description": "Advanced PC-target Creator Flow capacity for larger worlds, teams and production workflows.",
+        "features": ["creator-flow-pro", "pc-target-workflows", "advanced-production-capacity"],
+    },
+    "creator_flow_studio": {
+        "id": "creator_flow_studio",
+        "name": "Creator Flow Studio",
+        "billing_period": "30 days",
+        "description": "Highest Creator Flow capacity for multi-episode and larger studio-scale projects.",
+        "features": ["creator-flow-studio", "studio-production-capacity", "multi-episode-workflows"],
+    },
     "advanced_monetization": {
         "id": "advanced_monetization",
         "name": "Advanced monetization",
