@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.nexora_workspace import commerce
-from core.nexora_workspace.creator_workflow import _assert_entitled
+from core.nexora_workspace.creator_workflow import CreatorWorkflowDocument, _assert_entitled, _validate_plan
 from core.nexora_workspace.desktop_factory import validate_monetization_manifest
 
 
@@ -129,3 +129,39 @@ def test_player_subscription_products_require_in_app_purchase_addon():
                 {"product_id": "com.studio.game.premium", "display_name": "Premium Player"}
             ]
         })
+
+
+
+@pytest.mark.parametrize(
+    ("plan", "platform", "target_class"),
+    [
+        ("basic", "windows", "pc"),
+        ("basic", "web", "mobile"),
+        ("standard", "linux", "pc"),
+        ("pro", "android", "mobile"),
+        ("studio", "web", "pc"),
+    ],
+)
+def test_capacity_presets_do_not_restrict_export_platform(plan, platform, target_class):
+    document = CreatorWorkflowDocument(
+        plan=plan,
+        platform=platform,
+        target_class=target_class,
+        title="Cross-platform game",
+        episodes=[{}],
+    )
+    result = _validate_plan(document)
+    assert result["plan"] == plan
+    assert document.platform == platform
+
+
+def test_platform_game_class_is_validated_independently_of_capacity():
+    document = CreatorWorkflowDocument(
+        plan="basic",
+        platform="windows",
+        target_class="mobile",
+        title="Desktop game",
+        episodes=[{}],
+    )
+    with pytest.raises(HTTPException, match="Desktop games must use the PC"):
+        _validate_plan(document)
