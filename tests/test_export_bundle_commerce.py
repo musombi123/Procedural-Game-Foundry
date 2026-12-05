@@ -161,7 +161,7 @@ def test_platform_game_class_is_validated_independently_of_capacity():
         platform="windows",
         target_class="mobile",
         title="Desktop game",
-        episodes=[{}],
+        episodes=[{"id": "episode-1", "title": "Opening"}],
     )
     with pytest.raises(HTTPException, match="Desktop games must use the PC"):
         _validate_plan(document)
