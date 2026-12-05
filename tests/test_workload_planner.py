@@ -48,10 +48,13 @@ def test_procedural_3d_waits_for_creator_device_capacity_instead_of_cloud_fallba
     assert result["job_submission_enabled"] is False
 
 
-def test_movie_processing_waits_when_local_ram_headroom_and_ffmpeg_are_missing():
+def test_movie_processing_waits_locally_when_ram_headroom_and_ffmpeg_are_missing():
     local = _profile(4, 7.9, 2.33, 356)
     result = plan_execution("movie_processing", local, _server())
-    assert result["execution_location"] == "managed_server"
+    assert result["execution_location"] == "unavailable"
+    assert result["decision"] == "wait_for_capacity"
+    assert result["requires_remote_project_transfer"] is False
+    assert result["job_submission_enabled"] is False
 
 
 def test_android_export_waits_for_local_sdk_instead_of_using_server_sdk():
