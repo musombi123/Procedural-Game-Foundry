@@ -457,7 +457,20 @@ def _assert_entitled(manager: Any, user_id: str, plan_id: str) -> dict:
                 "source": "included_free_tier",
                 "projects_remain_owned": True,
             }
-        raise HTTPException(402, "This advanced Creator Flow workload requires an active plan. Your projects remain yours; continue with the included Basic workflow or choose an optional service in Store & Exports.")
+        service_id = "creator_flow_" + plan_id
+        if os.environ.get("NEXORA_LOCAL_AGENT", "false").strip().lower() in {"1", "true", "yes"}:
+            from services.worker.commerce_client import has_service_access
+            if has_service_access(user_id, service_id):
+                return {
+                    "plan": plan_id,
+                    "status": "active",
+                    "target_class": PLANS[plan_id]["target_class"],
+                    "expires_at": None,
+                    "source": "optional_service_subscription",
+                    "service_id": service_id,
+                    "projects_remain_owned": True,
+                }
+        raise HTTPException(402, "This advanced Creator Flow workload requires its optional 30-day service subscription. Your projects remain yours; continue with the included Basic workflow or choose the service in Store & Exports.")
 
     current = str(entitlement.get("plan") or "basic")
     if current not in PLANS:
@@ -961,7 +974,7 @@ def register_creator_workflow_routes(app: Any, manager: Any, jobs: Any) -> None:
         user=getattr(request.state,"nexora_user_id",None)
         if not user: raise HTTPException(401,"Sign in to your NEXORA account.")
         prices=_price_map()
-        return {"plans":[{**plan,"price_kes":prices.get(plan_id),"price_configured":plan_id in prices} for plan_id,plan in PLANS.items()],"payment":{"method":"Pochi la Biashara","merchant_number_configured":bool(_pochi_merchant_number()),"merchant_number":_pochi_merchant_number() or None,"automatic_confirmation":False,"reason":"Pochi incoming merchant payments are reconciled against merchant records. This deployment uses a receipt claim and verified reconciliation, not a fake STK confirmation."},"active_entitlement":_get_entitlement(manager,user)}
+        return {"commercial_model":"export_bundles_plus_optional_services","basic_included":True,"plans":[{**plan,"price_kes":None if plan_id=="basic" else prices.get(plan_id),"price_configured":False if plan_id=="basic" else plan_id in prices} for plan_id,plan in PLANS.items()],"payment":{"method":"Pochi la Biashara","merchant_number_configured":bool(_pochi_merchant_number()),"merchant_number":_pochi_merchant_number() or None,"automatic_confirmation":False,"reason":"New purchases use export bundles and optional services in Store & Exports. Legacy paid plan checkout is retired."},"active_entitlement":_get_entitlement(manager,user)}
 
     @router.get("/api/v1/creator-flow/packs")
     def get_creator_packs(request: Request):
@@ -977,7 +990,7 @@ def register_creator_workflow_routes(app: Any, manager: Any, jobs: Any) -> None:
         if not merchant: raise HTTPException(503,"Configure NEXORA_POCHI_MERCHANT_NUMBER with the enrolled Pochi merchant mobile number.")
         if payload.plan == "basic":
             raise HTTPException(422, "Basic Creator Flow is included without a subscription. Use Store & Exports only for optional advanced services and export bundles.")
-        if payload.plan not in prices: raise HTTPException(503,f"Configure the approved KES price for the {PLANS[payload.plan]['name']} plan in NEXORA_PLAN_PRICES_KES.")
+        raise HTTPException(410, "Legacy Creator Flow plan checkout is retired. Buy the corresponding optional Creator Flow service in Store & Exports.")
         if _database_url():
             conn=_connect(); _ensure_billing_schema(conn); conn.close()
         else:
