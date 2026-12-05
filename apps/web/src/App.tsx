@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { localAgentBase, localAgentFetch } from "./localAgentFetch";
-import WorldEditor from "./WorldEditor";
-import MoviePipelinePanel from "./MoviePipelinePanel";
-import AssetCollectionCenter from "./AssetCollectionCenter";
-import InternalIDE from "./InternalIDE";
-import MonetizationCenter from "./MonetizationCenter";
+const WorldEditor = lazy(() => import("./WorldEditor"));
+const MoviePipelinePanel = lazy(() => import("./MoviePipelinePanel"));
+const AssetCollectionCenter = lazy(() => import("./AssetCollectionCenter"));
+const InternalIDE = lazy(() => import("./InternalIDE"));
+const MonetizationCenter = lazy(() => import("./MonetizationCenter"));
 import StudioSponsorSlot from "./StudioSponsorSlot";
 import GuidedTour from "./GuidedTour";
 import PCConnectionCard from "./PCConnectionCard";
@@ -39,6 +39,7 @@ export default function App() {
   const [brushStrength, setBrushStrength] = useState(2.5);
   const [mode, setMode] = useState<"edit" | "play">("edit");
   const [busy, setBusy] = useState(false);
+  const [activeJob, setActiveJob] = useState<any>(null);
   const [status, setStatus] = useState("Connecting to local Foundry Core…");
   const [loadedProjectId, setLoadedProjectId] = useState("");
   const [saveStatus, setSaveStatus] = useState("All changes saved");
@@ -110,6 +111,31 @@ export default function App() {
     }
   }
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    if (!activeJob?.id || ["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"].includes(activeJob.state)) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const response = await localAgentFetch(API + "/api/jobs/" + activeJob.id);
+        if (!response.ok) return;
+        const job = await response.json();
+        if (!alive) return;
+        setActiveJob(job);
+        setStatus(job.progress + "% · " + job.message);
+      } catch { /* preserve last known local job state during reconnect */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1800);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [activeJob?.id, activeJob?.state]);
+  async function controlActiveJob(action: "pause" | "resume" | "cancel") {
+    if (!activeJob?.id) return;
+    const response = await localAgentFetch(API + "/api/jobs/" + activeJob.id + "/" + action, { method: "POST" });
+    const data = await response.json();
+    if (!response.ok) { setStatus(data.detail || "Job action failed"); return; }
+    setActiveJob(data);
+    setStatus(data.message);
+  }
 
   function changeProject(projectId: string) {
     localStorage.setItem("nexora:last-project", projectId);
@@ -262,16 +288,8 @@ export default function App() {
       const response = await localAgentFetch(API + "/api/projects/" + selected + "/generate", { method: "POST" });
       if (!response.ok) throw new Error("Generation request failed");
       const job = await response.json() as { id: string };
-      let done = false;
-      while (!done) {
-        await new Promise((resolve) => window.setTimeout(resolve, 850));
-        const current = await (await localAgentFetch(API + "/api/jobs/" + job.id)).json();
-        setStatus(current.progress + "% · " + current.message);
-        if (["COMPLETED", "FAILED"].includes(current.state)) {
-          done = true;
-          setStatus(current.state + " · " + (current.error ?? current.message));
-        }
-      }
+      setActiveJob(job);
+      setStatus("Generation queued on this computer · you can continue working");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Generation failed");
     } finally { setBusy(false); }
@@ -281,7 +299,7 @@ export default function App() {
   }
 
   const worldView = view === "world" || view === "scene";
-  return <main className="app-shell">
+  return <Suspense fallback={<main className="app-shell"><section className="main-pane"><div className="empty-state">Loading local workspace tools…</div></section></main>}><main className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setView("workspace"); }}>
         <span className="brand-mark">PGF</span><span><b>PROCEDURAL</b><small>GAME FOUNDRY</small></span>
@@ -303,7 +321,7 @@ export default function App() {
           <h1>{view === "ide" ? "Edit the game itself." : view === "monetization" ? "Turn play into value." : view === "production" ? "Build your playable game." : worldView ? (view === "world" ? "Shape a living world." : "Build the scene.") : "Build worlds. Make games."}</h1>
           <p>{view === "ide" ? "A local source workspace connected to your paired NEXORA computer." : view === "monetization" ? "Configure optional revenue modules for your game, with privacy and platform requirements built in." : view === "production" ? "Manage your story, source media, approval stages and game assets on your paired computer." : worldView ? "A shared live viewport for terrain generation, environment authoring and scene composition." : "Turn an idea, story or optional movie clip into a playable 2D or 3D game."}</p>
         </div>
-        <div className="top-actions"><span className="connection">{status} · {saveStatus}</span>{worldView && <><button className="button secondary" disabled={!undoStack.current.length} onClick={undoWorld} aria-label="Undo last scene edit">Undo</button><button className="button secondary" disabled={!redoStack.current.length} onClick={redoWorld} aria-label="Redo scene edit">Redo</button></>}<button className="button secondary" onClick={() => setShortcutsOpen(true)}>Shortcuts</button>{worldView && <button className="button secondary" disabled={busy} onClick={saveWorld}>Save scene</button>}</div>
+        <div className="top-actions"><span className="connection">{status} · {saveStatus}</span>{activeJob && !["COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"].includes(activeJob.state) && <><span className="connection">{activeJob.progress}% · {activeJob.state}</span>{activeJob.state === "PAUSED" ? <button className="button secondary" onClick={() => void controlActiveJob("resume")}>Resume job</button> : <button className="button secondary" onClick={() => void controlActiveJob("pause")}>Pause job</button>}<button className="button secondary" onClick={() => void controlActiveJob("cancel")}>Cancel</button></>}{worldView && <><button className="button secondary" disabled={!undoStack.current.length} onClick={undoWorld} aria-label="Undo last scene edit">Undo</button><button className="button secondary" disabled={!redoStack.current.length} onClick={redoWorld} aria-label="Redo scene edit">Redo</button></>}<button className="button secondary" onClick={() => setShortcutsOpen(true)}>Shortcuts</button>{worldView && <button className="button secondary" disabled={busy} onClick={saveWorld}>Save scene</button>}</div>
       </header>
 
       {view === "workspace" ? <>
@@ -379,5 +397,5 @@ export default function App() {
       {paletteOpen && <CommandPalette selected={Boolean(selected)} onNavigate={next => { setView(next); if (next === "world" || next === "scene") setMode("edit"); }} onHelp={() => setShortcutsOpen(true)} onClose={() => setPaletteOpen(false)} />}
       {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
     </section>
-  </main>;
+  </main></Suspense>;
 }

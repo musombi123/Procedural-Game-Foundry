@@ -171,7 +171,7 @@ def _vision_analyze(frames: list[dict[str, Any]], analysis_dir: Path) -> dict[st
     normalized["asset_policy"] = "Create original generic assets from creator-approved briefs; do not copy protected source designs."
     return normalized
 
-def analyze_project(project_folder: Path) -> dict[str, Any]:
+def analyze_project(project_folder: Path, checkpoint: Any | None = None) -> dict[str, Any]:
     store = PipelineStore(project_folder)
     document = store.load()
     record = next(item for item in document.stages if item.stage == StageId.ANALYSIS)
@@ -190,17 +190,22 @@ def analyze_project(project_folder: Path) -> dict[str, Any]:
     record.updated_at = datetime.now(timezone.utc).isoformat()
     store.save(document)
     try:
+        if checkpoint: checkpoint()
         metadata = _probe(video)
         record.progress = 25
         store.save(document)
+        if checkpoint: checkpoint()
         analysis_dir = store.folder / "analysis" / f"revision-{record.revision}"
         analysis_dir.mkdir(parents=True, exist_ok=True)
         times, detection_method = _scene_times(video, metadata["duration_seconds"])
         frames = _extract_frames(video, analysis_dir / "keyframes", times)
+        if checkpoint: checkpoint()
         record.progress = 75
         store.save(document)
         transcription = _transcribe(video, analysis_dir)
+        if checkpoint: checkpoint()
         vision_analysis = _vision_analyze(frames, analysis_dir)
+        if checkpoint: checkpoint()
         result = {
             "status": "media_analysis_complete",
             "source_sha256": document.source_video.get("sha256"),
@@ -221,7 +226,31 @@ def analyze_project(project_folder: Path) -> dict[str, Any]:
                                              "keyframe_count": len(frames), "duration_seconds": metadata["duration_seconds"],
                                              "transcription_status": transcription["status"]},
                           f"Media analysis complete: {len(frames)} keyframes extracted; ready for creator review")
+        # Source movies are temporary inputs, never durable NEXORA project assets.
+        # Keep rights/provenance metadata and the SHA-256 already recorded in analysis.json.
+        try:
+            video.unlink(missing_ok=True)
+        except OSError as cleanup_error:
+            raise MediaAnalysisError(f"Analysis completed, but the temporary source movie could not be removed: {cleanup_error}") from cleanup_error
+        latest = store.load()
+        if latest.source_video:
+            latest.source_video["retained_locally"] = False
+            latest.source_video["removed_after_analysis_at"] = datetime.now(timezone.utc).isoformat()
+            latest.source_video.pop("storage_key", None)
+            store.save(latest)
+        # Remove only disposable worker scratch files; keep review keyframes and approved assets.
+        for scratch in analysis_dir.rglob("*"):
+            if scratch.is_file() and scratch.suffix.lower() in {".tmp", ".part", ".partial"}:
+                scratch.unlink(missing_ok=True)
         return result
+    except InterruptedError:
+        record.state = StageState.READY
+        record.progress = 0
+        record.error = "Analysis paused or cancelled at a safe checkpoint; source media and completed outputs were retained."
+        record.summary = "Analysis stopped safely; creator can retry after resuming or restarting the job."
+        record.updated_at = datetime.now(timezone.utc).isoformat()
+        store.save(document)
+        raise
     except Exception as exc:
         record.state = StageState.FAILED
         record.error = str(exc)

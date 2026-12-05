@@ -103,3 +103,23 @@ def test_job_history_is_scoped_to_the_project(tmp_path):
 
     assert [job.id for job in JobRegistry(manager).list_for_project(first_id)] == [first_job.id]
     assert JobRegistry(manager).list_for_project(second_id)[0].project_id == second_id
+
+
+def test_job_can_pause_resume_and_cancel_at_safe_checkpoint(tmp_path):
+    manager, project_id = make_project(tmp_path, "Controllable Job")
+    registry = JobRegistry(manager)
+    job = registry.add(Job.create(project_id, kind="movie.analysis"))
+
+    paused = registry.pause(job.id)
+    assert paused.state is JobState.PAUSED
+    assert "safe checkpoint" in paused.message.lower()
+
+    resumed = registry.resume(job.id)
+    assert resumed.state is JobState.RUNNING
+    registry.checkpoint(job.id)
+
+    cancelled = registry.cancel(job.id)
+    assert cancelled.state is JobState.CANCELLED
+    import pytest
+    with pytest.raises(InterruptedError, match="cancelled"):
+        registry.checkpoint(job.id)

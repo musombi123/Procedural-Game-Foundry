@@ -1,8 +1,5 @@
 import json
 
-import pytest
-from fastapi import HTTPException
-
 from services.api import main as api_main
 
 
@@ -39,10 +36,8 @@ def test_local_capacity_projection_excludes_paths_device_names_and_serials():
         },
         "device_serial": "private-device-serial",
     }
-
     result = api_main._safe_local_compute_profile(profile)
     encoded = json.dumps(result)
-
     assert result["machine"]["logical_cpu_count"] == 4
     assert result["machine"]["cpu_available_cores"] == 2.5
     assert result["tools"]["blender"] == {"available": False}
@@ -54,150 +49,50 @@ def test_local_capacity_projection_excludes_paths_device_names_and_serials():
     assert "cpu_model" not in result["machine"]
 
 
-def test_managed_compute_plan_without_metrics_consent_sends_no_local_profile(monkeypatch):
-    captured = {}
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_URL", "https://compute.example.test")
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_SECRET", "server-only-secret")
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self, _limit):
-            return json.dumps({
-                "decision": "managed_server_candidate",
-                "execution_location": "managed_server",
-                "job_submission_enabled": False,
-            }).encode("utf-8")
-
-    def fake_urlopen(request, timeout):
-        captured["body"] = json.loads(request.data.decode("utf-8"))
-        return Response()
-
-    monkeypatch.setattr(api_main, "urlopen", fake_urlopen)
-    payload = api_main.ManagedComputePlanRequest(
-        workload="procedural_3d",
-        local_profile={
-            "machine": {"logical_cpu_count": 4, "ram_total_gib": 7.9},
-            "tools": {"blender": {"available": False}},
-        },
-        consent_to_share_hardware_metrics=False,
-    )
-    result = api_main.managed_compute_plan(payload)
-
-    assert captured["body"]["local_profile"] == {}
-    assert result["local_metrics_shared"] is False
-    assert result["local_metrics_policy"] == "not_shared_local_capacity_treated_as_unknown"
-    assert result["execution_location"] == "managed_server"
-
-
-def test_managed_compute_capabilities_degrade_cleanly_when_not_provisioned(monkeypatch):
-    monkeypatch.delenv("NEXORA_MANAGED_COMPUTE_URL", raising=False)
-    monkeypatch.delenv("NEXORA_MANAGED_COMPUTE_SECRET", raising=False)
-
+def test_managed_compute_capabilities_are_disabled_by_local_only_policy(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Cloud compute must never be contacted.")
+    monkeypatch.setattr(api_main, "_managed_compute_request", forbidden)
     result = api_main.managed_compute_capabilities()
-
     assert result["available"] is False
+    assert result["execution_location"] == "creator_device"
     assert result["job_submission_enabled"] is False
-    assert result["reason_code"] == "MANAGED_COMPUTE_NOT_CONFIGURED"
+    assert result["reason_code"] == "LOCAL_ONLY_POLICY"
 
 
-def test_managed_compute_proxy_uses_server_secret_and_only_safe_local_metrics(monkeypatch):
-    captured = {}
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_URL", "https://compute.example.test")
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_SECRET", "server-only-secret")
-    monkeypatch.delenv("NEXORA_MANAGED_COMPUTE_ALLOW_HTTP", raising=False)
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self, _limit):
-            return json.dumps({
-                "decision": "managed_server_candidate",
-                "execution_location": "managed_server",
-                "job_submission_enabled": False,
-            }).encode("utf-8")
-
-    def fake_urlopen(request, timeout):
-        captured["url"] = request.full_url
-        captured["headers"] = {key.lower(): value for key, value in request.header_items()}
-        captured["body"] = json.loads(request.data.decode("utf-8"))
-        captured["timeout"] = timeout
-        return Response()
-
-    monkeypatch.setattr(api_main, "urlopen", fake_urlopen)
-    payload = api_main.ManagedComputePlanRequest(
-        workload="procedural_3d",
-        consent_to_share_hardware_metrics=True,
-        local_profile={
-            "machine": {
-                "logical_cpu_count": 4,
-                "cpu_available_cores": 2.5,
-                "ram_total_gib": 7.9,
-                "ram_available_gib": 2.33,
-                "disk_free_gib": 356,
-                "disk_root": "C:\\Private",
-            },
-            "tools": {"blender": {"available": False, "path": "C:\\private\\blender.exe"}},
-        },
-    )
-
+def test_compute_plan_uses_local_measurements_and_never_calls_cloud(monkeypatch):
+    from services.worker import system_profile
+    monkeypatch.setattr(system_profile, "collect_system_profile", lambda _root: {
+        "machine": {"logical_cpu_count": 8, "cpu_available_cores": 6, "ram_total_gib": 32,
+                    "ram_available_gib": 20, "disk_free_gib": 100},
+        "tools": {"blender": {"available": True}, "godot": {"available": True}},
+        "gpu": {"primary": None},
+    })
+    monkeypatch.setattr(api_main, "_managed_compute_request",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("Cloud request attempted.")))
+    payload = api_main.ManagedComputePlanRequest(workload="procedural_3d")
     result = api_main.managed_compute_plan(payload)
-
-    assert result["execution_location"] == "managed_server"
-    assert captured["url"] == "https://compute.example.test/internal/plan"
-    assert captured["headers"]["x-nexora-compute-key"] == "server-only-secret"
-    assert captured["body"]["local_profile"]["machine"]["ram_available_gib"] == 2.33
-    assert "disk_root" not in captured["body"]["local_profile"]["machine"]
-    assert "path" not in captured["body"]["local_profile"]["tools"]["blender"]
-    assert captured["timeout"] == 18
-
-
-def test_managed_compute_private_http_requires_explicit_enablement(monkeypatch):
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_URL", "http://nexora-managed-compute:10000")
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_SECRET", "server-only-secret")
-    monkeypatch.delenv("NEXORA_MANAGED_COMPUTE_ALLOW_HTTP", raising=False)
-
-    with pytest.raises(HTTPException) as error:
-        api_main._managed_compute_request("/internal/capabilities")
-
-    assert error.value.status_code == 503
-    assert "HTTPS" in error.value.detail
-
-
-def test_unconsented_placement_never_forwards_local_resources(monkeypatch):
-    captured = {}
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_URL", "https://compute.example.test")
-    monkeypatch.setenv("NEXORA_MANAGED_COMPUTE_SECRET", "server-only-secret")
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self, _limit):
-            return json.dumps({"decision": "managed_server_candidate", "execution_location": "managed_server", "job_submission_enabled": False}).encode("utf-8")
-
-    def fake_urlopen(request, timeout):
-        captured["body"] = json.loads(request.data.decode("utf-8"))
-        return Response()
-
-    monkeypatch.setattr(api_main, "urlopen", fake_urlopen)
-    result = api_main.managed_compute_plan(api_main.ManagedComputePlanRequest(
-        workload="procedural_3d",
-        local_profile={"machine": {"logical_cpu_count": 8, "ram_total_gib": 32}},
-        consent_to_share_hardware_metrics=False,
-    ))
-
-    assert captured["body"]["local_profile"] == {}
+    assert result["decision"] == "run_locally"
+    assert result["execution_location"] == "creator_device"
+    assert result["requires_remote_project_transfer"] is False
+    assert result["cloud_compute_enabled"] is False
     assert result["local_metrics_shared"] is False
-    assert result["execution_location"] == "managed_server"
+    assert result["local_metrics_policy"] == "measured_locally_only_never_transmitted"
+
+
+def test_insufficient_local_capacity_waits_instead_of_uploading_project_data(monkeypatch):
+    from services.worker import system_profile
+    monkeypatch.setattr(system_profile, "collect_system_profile", lambda _root: {
+        "machine": {"logical_cpu_count": 4, "cpu_available_cores": 1, "ram_total_gib": 8,
+                    "ram_available_gib": 1, "disk_free_gib": 8},
+        "tools": {"blender": {"available": False}, "godot": {"available": True}},
+        "gpu": {"primary": None},
+    })
+    monkeypatch.setattr(api_main, "_managed_compute_request",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("Cloud request attempted.")))
+    result = api_main.managed_compute_plan(api_main.ManagedComputePlanRequest(workload="procedural_3d"))
+    assert result["decision"] == "wait_for_capacity"
+    assert result["execution_location"] == "unavailable"
+    assert result["requires_remote_project_transfer"] is False
+    assert result["requires_remote_upload_confirmation"] is False
+    assert result["job_submission_enabled"] is False

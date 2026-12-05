@@ -163,47 +163,31 @@ def _managed_compute_request(path: str, payload: dict[str, Any] | None = None) -
 
 @app.get("/api/compute/capabilities")
 def managed_compute_capabilities():
-    try:
-        return _managed_compute_request("/internal/capabilities")
-    except HTTPException as exc:
-        if exc.status_code == 503 and isinstance(exc.detail, dict):
-            return {
-                "available": False,
-                "toolchain_ready": False,
-                "execution_location": "managed_server",
-                "job_submission_enabled": False,
-                "message": exc.detail.get("message") or "Managed compute is not configured.",
-                "reason_code": exc.detail.get("code"),
-            }
-        raise
+    return {
+        "available": False,
+        "toolchain_ready": False,
+        "execution_location": "creator_device",
+        "job_submission_enabled": False,
+        "message": "NEXORA is configured for creator-device-only processing. Cloud compute is disabled.",
+        "reason_code": "LOCAL_ONLY_POLICY",
+    }
 
 
 @app.post("/api/compute/plan")
 def managed_compute_plan(payload: ManagedComputePlanRequest):
-    # Local resource measurements are optional. Without explicit consent, send
-    # no device profile at all; the planner treats local capacity as unknown
-    # and may select the managed worker only if that server passes preflight.
-    metrics_shared = payload.consent_to_share_hardware_metrics is True
-    safe_profile = _safe_local_compute_profile(payload.local_profile) if metrics_shared else {}
-    if metrics_shared and not safe_profile.get("machine", {}).get("logical_cpu_count"):
-        raise HTTPException(422, "A valid local hardware profile is required when sharing local resource metrics.")
+    # This planner runs entirely on the creator's Local Agent. Do not contact
+    # the hosted compute service or transmit device metrics/project information.
+    from services.worker.system_profile import collect_system_profile
+    from services.worker.workload_planner import plan_execution
+    local_profile = collect_system_profile(manager.root)
     try:
-        result = _managed_compute_request(
-            "/internal/plan",
-            {
-                "workload": payload.workload,
-                "local_profile": safe_profile,
-            },
-        )
-        result["local_metrics_shared"] = metrics_shared
-        result["local_metrics_policy"] = (
-            "user_consented_allowlisted_resource_summary"
-            if metrics_shared
-            else "not_shared_local_capacity_treated_as_unknown"
-        )
-        return result
-    except HTTPException:
-        raise
+        result = plan_execution(payload.workload, local_profile, None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result["local_metrics_shared"] = False
+    result["local_metrics_policy"] = "measured_locally_only_never_transmitted"
+    result["cloud_compute_enabled"] = False
+    return result
 
 
 
@@ -486,17 +470,49 @@ def generate(pid: str, background: BackgroundTasks):
 
 def run_generation(jid, definition, folder):
     try:
+        jobs.checkpoint(jid)
         jobs.update(jid, state=JobState.RUNNING, progress=10, message="Generating deterministic terrain")
         world_path = folder / "world.json"
         world_state = WorldDocument.model_validate_json(world_path.read_text(encoding="utf-8")).model_dump(mode="json") if world_path.is_file() else None
         assemble_godot_project(definition, folder / "game", world_state)
+        jobs.checkpoint(jid)
         jobs.update(jid, state=JobState.VALIDATING, progress=80, message="Validating generated project")
+        jobs.checkpoint(jid)
         report = validate_project(folder)
         if not report["valid"]:
             raise RuntimeError("; ".join(report["errors"]))
         jobs.update(jid, state=JobState.COMPLETED, progress=100, message="Godot project generated", error=None)
+    except InterruptedError as exc:
+        jobs.update(jid, state=JobState.CANCELLED, message="Generation cancelled", error=str(exc))
     except Exception as exc:
         jobs.update(jid, state=JobState.FAILED, message="Generation failed", error=str(exc))
+
+@app.post("/api/jobs/{jid}/pause")
+def pause_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.pause(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.post("/api/jobs/{jid}/resume")
+def resume_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.resume(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    if not jobs.get(jid):
+        raise HTTPException(404, "Job not found")
+    try:
+        return jobs.cancel(jid).as_dict()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 @app.get("/api/jobs/{jid}")
 def get_job(jid: str):
@@ -652,10 +668,13 @@ def run_movie_analysis(pid: str, background: BackgroundTasks):
 
 def run_movie_analysis_job(job_id: str, folder: Path):
     try:
+        jobs.checkpoint(job_id)
         jobs.update(job_id, state=JobState.RUNNING, progress=5, message="Starting local media analysis")
-        result = analyze_project(folder)
+        result = analyze_project(folder, checkpoint=lambda: jobs.checkpoint(job_id))
         jobs.update(job_id, state=JobState.COMPLETED, progress=100,
                     message=f"Analysis ready for review ({len(result.get('keyframes', []))} keyframes)", error=None)
+    except InterruptedError as exc:
+        jobs.update(job_id, state=JobState.CANCELLED, message="Movie analysis cancelled", error=str(exc))
     except Exception as exc:
         jobs.update(job_id, state=JobState.FAILED, message="Movie analysis failed", error=str(exc))
 

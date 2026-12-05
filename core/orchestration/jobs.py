@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 import json
 import re
-from threading import RLock
+from threading import Event, RLock
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -19,6 +19,8 @@ from uuid import uuid4
 class JobState(StrEnum):
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
+    PAUSED = "PAUSED"
+    CANCELLED = "CANCELLED"
     VALIDATING = "VALIDATING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -26,7 +28,7 @@ class JobState(StrEnum):
     RECOVERED = "RECOVERED"
 
 
-_ACTIVE_STATES = {JobState.QUEUED, JobState.RUNNING, JobState.VALIDATING}
+_ACTIVE_STATES = {JobState.QUEUED, JobState.RUNNING, JobState.PAUSED, JobState.VALIDATING}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
@@ -74,6 +76,8 @@ class JobRegistry:
         self._lock = RLock()
         self._manager = manager
         self._loaded_projects: set[str] = set()
+        self._pause_events: dict[str, Any] = {}
+        self._cancel_events: dict[str, Any] = {}
 
     def bind_manager(self, manager: Any) -> None:
         """Bind the current ProjectManager; its root may change after workspace migration."""
@@ -205,6 +209,8 @@ class JobRegistry:
             if not job.updated_at:
                 job.updated_at = _now()
             self._jobs[job.id] = job
+            self._pause_events.setdefault(job.id, Event()).set()
+            self._cancel_events.setdefault(job.id, Event())
             self._persist_locked(job)
             return job
 
@@ -229,6 +235,55 @@ class JobRegistry:
             job.updated_at = _now()
             self._persist_locked(job)
             return job
+
+
+    def pause(self, jid: str) -> Job:
+        with self._lock:
+            job = self._jobs.get(jid)
+            if not job or job.state not in {JobState.QUEUED, JobState.RUNNING}:
+                raise ValueError("Only queued or running jobs can be paused.")
+            self._pause_events.setdefault(jid, Event()).clear()
+            job.state = JobState.PAUSED
+            job.message = "Pause requested · waiting for the next safe checkpoint"
+            job.updated_at = _now()
+            self._persist_locked(job)
+            return job
+
+    def resume(self, jid: str) -> Job:
+        with self._lock:
+            job = self._jobs.get(jid)
+            if not job or job.state != JobState.PAUSED:
+                raise ValueError("Only paused jobs can be resumed.")
+            self._pause_events.setdefault(jid, __import__("threading").Event()).set()
+            job.state = JobState.RUNNING
+            job.message = "Resuming at the next safe checkpoint"
+            job.updated_at = _now()
+            self._persist_locked(job)
+            return job
+
+    def cancel(self, jid: str) -> Job:
+        with self._lock:
+            job = self._jobs.get(jid)
+            if not job or job.state not in {JobState.QUEUED, JobState.RUNNING, JobState.PAUSED}:
+                raise ValueError("This job can no longer be cancelled.")
+            self._cancel_events.setdefault(jid, __import__("threading").Event()).set()
+            self._pause_events.setdefault(jid, __import__("threading").Event()).set()
+            job.state = JobState.CANCELLED
+            job.message = "Cancellation requested · stopping at the next safe checkpoint"
+            job.updated_at = _now()
+            self._persist_locked(job)
+            return job
+
+    def checkpoint(self, jid: str) -> None:
+        from threading import Event
+        with self._lock:
+            pause = self._pause_events.setdefault(jid, Event())
+            cancel = self._cancel_events.setdefault(jid, Event())
+        while not pause.wait(0.25):
+            if cancel.is_set():
+                raise InterruptedError("Production job cancelled by creator.")
+        if cancel.is_set():
+            raise InterruptedError("Production job cancelled by creator.")
 
     def list_for_project(self, project_id: str) -> list[Job]:
         with self._lock:
