@@ -11,6 +11,7 @@ import hmac
 import os
 import re
 import secrets
+from threading import RLock
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -50,7 +51,7 @@ def _connect():
         ) from exc
 
 
-_IDENTITY_SCHEMA_LOCK = __import__("threading").RLock()
+_IDENTITY_SCHEMA_LOCK = RLock()
 _IDENTITY_SCHEMA_READY = False
 
 
@@ -110,6 +111,7 @@ def ensure_identity_schema() -> None:
             raise
         finally:
             release_connection(conn)
+
 
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
