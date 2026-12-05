@@ -28,7 +28,7 @@ class JobState(StrEnum):
     RECOVERED = "RECOVERED"
 
 
-_ACTIVE_STATES = {JobState.QUEUED, JobState.RUNNING, JobState.VALIDATING}
+_ACTIVE_STATES = {JobState.QUEUED, JobState.RUNNING, JobState.PAUSED, JobState.VALIDATING}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
