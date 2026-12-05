@@ -168,6 +168,7 @@ export default function StoreCenter() {
     </div>
 
     {message && <div className="store-message" role="status">{message}</div>}
+    <label className="store-field">Your M-PESA phone number<input value={payerPhone} onChange={(event) => setPayerPhone(event.target.value)} placeholder="07XXXXXXXX" inputMode="tel" autoComplete="tel"/></label>
 
     <section className="store-section">
       <div className="store-section-heading"><div><small>BUY WHEN YOU NEED THEM</small><h3>Export bundles</h3><p>Credits are shared across your projects. One platform export uses the displayed platform credit cost.</p></div></div>
@@ -203,7 +204,6 @@ export default function StoreCenter() {
 
     <section className="store-section store-payment-section">
       <div className="store-section-heading"><div><small>PAYMENT</small><h3>M-PESA · Pochi la Biashara</h3><p>Payments remain locked until the merchant-side transaction record matches the receipt and invoice.</p></div></div>
-      <label className="store-field">Your M-PESA phone number<input value={payerPhone} onChange={(event) => setPayerPhone(event.target.value)} placeholder="07XXXXXXXX" inputMode="tel" autoComplete="tel"/></label>
       {payment && <div className="store-invoice">
         <div className="store-invoice-heading"><div><small>INVOICE {payment.reference}</small><h4>Pay KES {money(payment.amount_kes)}</h4></div><span>{payment.status.toUpperCase()}</span></div>
         <p>Send the exact amount to the NEXORA Pochi la Biashara number:</p>
