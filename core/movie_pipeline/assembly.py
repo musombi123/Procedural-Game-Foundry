@@ -41,6 +41,8 @@ const PLAYER_SCRIPT = preload("res://scripts/runtime/PlayerController.gd")
 const ACTOR_SCRIPT = preload("res://scripts/ActorBehaviour.gd")
 const PROP_SCRIPT = preload("res://scripts/InteractableProp.gd")
 
+signal runtime_initialized
+
 var gameplay: Dictionary = {}
 var actor_spec: Dictionary = {}
 var audio_manifest: Dictionary = {}
@@ -77,6 +79,7 @@ func _ready() -> void:
     _instance_actors_and_props()
     _create_audio()
     _create_hud()
+    runtime_initialized.emit()
 
 func _read_json(path: String) -> Dictionary:
     if not FileAccess.file_exists(path):
@@ -1043,7 +1046,7 @@ func _run_checks() -> void:
         return
     var game := packed.instantiate()
     root.add_child(game)
-    await game.ready
+    await game.runtime_initialized
     var hud := game.get_node_or_null("GameHUD") as CanvasLayer
     if hud == null:
         _fail("game HUD missing")
