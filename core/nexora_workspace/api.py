@@ -738,14 +738,16 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 project_root=folder,
                 platform=platform_id,
             )
-            platform_artifacts.append({
+            optimization_record = {
                 "id": f"{platform_id}-optimization-report",
                 "filename": "optimization-report.json",
                 "path": optimization_path.relative_to(folder).as_posix(),
                 "content_type": "application/json",
                 "size_bytes": optimization_path.stat().st_size,
                 "sha256": sha256_file(optimization_path),
-            })
+            }
+            platform_artifacts.append(optimization_record)
+            output_records.append(optimization_record)
             manifest_path = write_release_manifest(
                 project_root=folder,
                 project_id=project_id,
@@ -753,6 +755,7 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 artifacts=platform_artifacts,
                 engine_version=engine_version,
                 asset_provenance=asset_provenance,
+                platform=platform_id,
             )
             output_records.append({
                 "id": f"{platform_id}-release-manifest",
