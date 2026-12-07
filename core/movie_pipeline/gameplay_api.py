@@ -1,5 +1,5 @@
 """Approval-gated creator-authored Gameplay Compiler API."""
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from core.movie_pipeline.models import StageId, StageState
@@ -25,6 +25,19 @@ class MissionSpec(BaseModel):
     description: str = Field(min_length=1, max_length=500)
     objectives: list[ObjectiveSpec] = Field(min_length=1, max_length=20)
 
+WorldCoordinate = Annotated[float, Field(ge=-256, le=256)]
+WorldPoint = tuple[WorldCoordinate, WorldCoordinate, WorldCoordinate]
+
+class PatrolWaypointSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")
+    position: WorldPoint
+
+class GuardZoneSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    center: WorldPoint
+    radius: float = Field(default=10.0, ge=2.0, le=128.0)
+
 class ActorBehaviourSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     actor_id: str = Field(min_length=1, max_length=40)
@@ -33,6 +46,22 @@ class ActorBehaviourSpec(BaseModel):
     detection_range: float = Field(default=10, ge=0, le=100)
     attack_range: float = Field(default=1.8, ge=0, le=20)
     damage: int = Field(default=10, ge=0, le=1000)
+    patrol_waypoints: list[PatrolWaypointSpec] = Field(default_factory=list, max_length=16)
+    guard_zone: GuardZoneSpec | None = None
+
+    @model_validator(mode="after")
+    def validate_actor_routes(self):
+        waypoint_ids = [item.id for item in self.patrol_waypoints]
+        if len(waypoint_ids) != len(set(waypoint_ids)):
+            raise ValueError("Patrol waypoint IDs must be unique per actor")
+        if self.patrol_waypoints:
+            if self.behaviour != "patrol":
+                raise ValueError("Only patrol actors may define patrol_waypoints")
+            if len(self.patrol_waypoints) < 2:
+                raise ValueError("A patrol route requires at least two waypoints")
+        if self.guard_zone is not None and self.behaviour != "guard":
+            raise ValueError("Only guard actors may define a guard_zone")
+        return self
 
 class InteractionSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -136,10 +165,24 @@ def register_gameplay_routes(app, manager_provider):
         known_actor_ids = {item.get("id") for item in actors_data.get("actors", [])}
         known_prop_ids = {item.get("id") for item in actors_data.get("props", [])}
         known_cue_ids = {item.get("id") for item in audio_manifest.get("effects", [])}
+        world_spec_path = root / "environment" / "world-spec.json"
+        world_spec = json.loads(world_spec_path.read_text(encoding="utf-8")) if world_spec_path.is_file() else {}
+        dimensions = world_spec.get("dimensions", [96, 48, 96])
+        half_width = float(dimensions[0]) * 0.5
+        half_depth = float(dimensions[2]) * 0.5
         errors = []
         for item in request.actor_behaviours:
             if item.actor_id not in known_actor_ids:
                 errors.append(f"Unknown actor in behaviour: {item.actor_id}")
+            points = [waypoint.position for waypoint in item.patrol_waypoints]
+            if item.guard_zone is not None:
+                points.append(item.guard_zone.center)
+            for point in points:
+                x, y, z = point
+                if abs(x) > half_width or abs(z) > half_depth:
+                    errors.append(f"NPC route coordinate for {item.actor_id} is outside the approved world dimensions")
+                if y < -8.0 or y > 32.0:
+                    errors.append(f"NPC route height for {item.actor_id} is outside the supported world range")
         for item in request.interactions:
             if item.prop_id not in known_prop_ids:
                 errors.append(f"Unknown prop in interaction: {item.prop_id}")
