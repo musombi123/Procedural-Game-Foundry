@@ -175,6 +175,9 @@ def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
     assert "config.get(\"guard_zone\", {})" in source
     assert "target.global_position.distance_to(guard_post) <= guard_radius" in source
     assert "_navigate_toward(destination, delta)" in source
+    assert "navigation_target.distance_to(destination) > 0.5" in source
+    assert "_move_toward(next_position, delta, true)" in source
+    assert "follow_navigation_height" in source
 
 
 def test_gameplay_compiler_accepts_valid_navigation_authoring(tmp_path):
