@@ -145,3 +145,82 @@ def test_snapshot_restore_rejects_another_account_owner(tmp_path: Path):
         )
     assert error.value.status_code == 403
     assert (game / "project.godot").read_text(encoding="utf-8") == before
+
+
+def test_android_keystore_validation_uses_environment_not_command_line(monkeypatch, tmp_path: Path):
+    import core.nexora_workspace.desktop_factory as factory
+
+    keystore = tmp_path / "release.jks"
+    keystore.write_bytes(b"test-keystore")
+    captured = {}
+
+    class Result:
+        returncode = 0
+        stdout = "Keystore type: JKS"
+        stderr = ""
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["env"] = kwargs["env"]
+        return Result()
+
+    monkeypatch.setattr(factory.shutil, "which", lambda _: "keytool")
+    monkeypatch.setattr(factory.subprocess, "run", fake_run)
+    factory.validate_android_keystore_file(keystore, "release", "secret-password")
+
+    assert "secret-password" not in captured["command"]
+    assert captured["env"]["NEXORA_ANDROID_KEYSTORE_PASSWORD"] == "secret-password"
+    assert "-storepass:env" in captured["command"]
+
+
+def test_android_keystore_validation_rejects_bad_password_or_alias(monkeypatch, tmp_path: Path):
+    import core.nexora_workspace.desktop_factory as factory
+
+    keystore = tmp_path / "release.jks"
+    keystore.write_bytes(b"test-keystore")
+
+    class Result:
+        returncode = 1
+        stdout = ""
+        stderr = "Keystore was tampered with, or password was incorrect"
+
+    monkeypatch.setattr(factory.shutil, "which", lambda _: "keytool")
+    monkeypatch.setattr(factory.subprocess, "run", lambda *args, **kwargs: Result())
+    with pytest.raises(ValueError, match="password or key alias is invalid"):
+        factory.validate_android_keystore_file(keystore, "missing-alias", "wrong-password")
+
+
+def test_android_signing_environment_rejects_keystore_hash_mismatch(monkeypatch, tmp_path: Path):
+    import hashlib
+    import sys
+    from types import SimpleNamespace
+    import core.nexora_workspace.desktop_factory as factory
+
+    owner_id = "creator-1"
+    project_id = "project-1"
+    owner_key = hashlib.sha256(owner_id.encode()).hexdigest()[:24]
+    project_key = hashlib.sha256(project_id.encode()).hexdigest()[:24]
+    agent_root = tmp_path / "agent"
+    credential_root = agent_root / "credentials" / owner_key
+    credential_root.mkdir(parents=True)
+    keystore = credential_root / (project_key + ".jks")
+    keystore.write_bytes(b"original-keystore")
+    project = tmp_path / "project"
+    metadata_dir = project / ".nexora"
+    metadata_dir.mkdir(parents=True)
+    (metadata_dir / "publishing.json").write_text(json.dumps({
+        "android_signing": {
+            "configured": True,
+            "keystore_path": str(keystore),
+            "key_alias": "release",
+            "sha256": "0" * 64,
+        }
+    }), encoding="utf-8")
+    fake_keyring = SimpleNamespace(
+        get_keyring=lambda: SimpleNamespace(priority=1),
+        get_password=lambda service, username: "vault-password",
+    )
+    monkeypatch.setitem(sys.modules, "keyring", fake_keyring)
+    monkeypatch.setenv("NEXORA_LOCAL_AGENT_DATA", str(agent_root))
+
+    assert factory.get_android_release_signing_environment(project, owner_id, project_id) is None
