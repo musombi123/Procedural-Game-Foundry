@@ -695,7 +695,10 @@ func _physics_process(delta: float) -> void:
             _patrol(delta)
         "guard":
             _set_state(State.GUARD)
-            _return_to_post(delta)
+            if not patrol_waypoints.is_empty():
+                _patrol(delta)
+            else:
+                _return_to_post(delta)
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
