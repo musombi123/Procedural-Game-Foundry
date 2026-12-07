@@ -521,6 +521,8 @@ var damage := 10
 var health := 50
 var target: Node3D
 var director: Node
+var navigation_agent: NavigationAgent3D
+var _navigation_available := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
@@ -541,6 +543,13 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     damage = maxi(0, int(config.get("damage", 10)))
     target = player
     director = gameplay_director
+    navigation_agent = NavigationAgent3D.new()
+    navigation_agent.name = "NavigationAgent"
+    navigation_agent.path_desired_distance = 0.5
+    navigation_agent.target_desired_distance = maxf(attack_range * 0.8, 0.8)
+    navigation_agent.radius = 0.45
+    navigation_agent.avoidance_enabled = true
+    add_child(navigation_agent)
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
         spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
@@ -580,7 +589,7 @@ func _physics_process(delta: float) -> void:
             _attack_target()
         else:
             _set_state(State.CHASE)
-            _move_toward(target.global_position, delta)
+            _navigate_toward(target.global_position, delta)
         return
 
     if state in [State.CHASE, State.ATTACK, State.ALERT]:
@@ -625,6 +634,32 @@ func _state_name(value: State) -> String:
         State.DEAD: return "dead"
     return "unknown"
 
+func _navigation_map_ready() -> bool:
+    if not is_instance_valid(navigation_agent) or not navigation_agent.is_inside_tree():
+        return false
+    var map := navigation_agent.get_navigation_map()
+    if not map.is_valid():
+        return false
+    return NavigationServer3D.map_get_iteration_id(map) > 0
+
+func _navigate_toward(destination: Vector3, delta: float) -> void:
+    if move_speed <= 0.0:
+        return
+    if not is_instance_valid(navigation_agent):
+        _move_toward(destination, delta)
+        return
+    navigation_agent.target_position = destination
+    if _navigation_map_ready():
+        var next_position := navigation_agent.get_next_path_position()
+        if not navigation_agent.is_navigation_finished() and next_position.distance_to(global_position) > 0.1:
+            _move_toward(next_position, delta)
+            return
+        # A valid map with no route must not cause an actor to walk through walls.
+        if not navigation_agent.is_navigation_finished():
+            return
+    # No baked/registered navigation map: retain the bounded legacy steering fallback.
+    _move_toward(destination, delta)
+
 func _move_toward(destination: Vector3, delta: float) -> void:
     if move_speed <= 0.0:
         return
@@ -645,7 +680,7 @@ func _patrol(delta: float) -> void:
 func _return_to_post(delta: float) -> void:
     var current_world := spawn_origin + global_position
     if current_world.distance_to(spawn_origin) > 0.35:
-        _move_toward(spawn_origin, delta)
+        _navigate_toward(spawn_origin, delta)
 
 func _attack_target() -> void:
     if attack_cooldown > 0.0 or not is_instance_valid(director):
