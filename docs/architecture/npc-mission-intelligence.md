@@ -10,13 +10,18 @@ Each configured actor now owns a Godot `NavigationAgent3D`. Chase and return mov
 
 This is **navigation-agent integration**, not automatic navmesh generation. A project must provide a baked/registered navigation map before obstacle-aware pathfinding can occur. Automatic navigation-region creation, navmesh baking from approved world geometry, route authoring and device-level navigation validation remain outstanding.
 
+## Automatic navigation-region generation
+
+The assembled runtime now creates a `NavigationRegion3D` from the approved procedural terrain specification. It builds deterministic terrain triangles as source geometry, then adds projected carve obstructions for landmarks (blocking by default) and props (only when `blocks_navigation` is explicitly true). This avoids treating transient actor rigs, pickups, and arbitrary imported meshes as walkable ground or blockers. The runtime performs an asynchronous Godot navigation bake, rejects empty polygon output, waits for map registration, and reports a bake failure rather than claiming obstacle-aware routing when the map is not ready.
+
+The bake is intentionally limited to the generated terrain and explicit world-spec blockers. Imported GLB geometry is not automatically treated as walkable or blocking; asset-level navigation tagging and mesh-aware static geometry parsing remain a future extension. Runtime bake cost on large worlds and obstacle fidelity still require profiling and visual review.
+
 ## Remaining Phase 5 work
 
-1. Generate and bake NavigationRegion3D navigation meshes from approved walkable geometry; validate map synchronisation and coverage.
-2. Add creator-authored patrol waypoints, guard zones and route validation.
-3. Add dialogue definitions, interaction routing and conversation state.
-4. Add mission reward/failure rules and checkpoint/death/respawn integration.
-5. Expand headless and device playtests for perception, path following, combat, defeat progression and performance.
+1. Add creator-authored patrol waypoints, guard zones and route validation.
+2. Add dialogue definitions, interaction routing and conversation state.
+3. Add mission reward/failure rules and checkpoint/death/respawn integration.
+4. Expand headless and device playtests for obstacle clearance, multi-NPC path following, perception, combat, defeat progression and performance.
 
 ## Safety and execution boundary
 
