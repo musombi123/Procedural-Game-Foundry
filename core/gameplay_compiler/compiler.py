@@ -1,6 +1,7 @@
 """Deterministic gameplay manifest compiler and safe Godot runtime emitters."""
 from __future__ import annotations
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -268,7 +269,47 @@ func _play_cue(cue_id: String) -> void:
 '''
 }
 
+def _validate_actor_navigation_config(spec: dict[str, Any]) -> None:
+    """Reject malformed creator-authored patrol and guard navigation data."""
+    actors = spec.get("actor_behaviours", [])
+    if not isinstance(actors, list):
+        raise ValueError("actor_behaviours must be a list")
+
+    def _point(value: Any, field: str) -> None:
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise ValueError(f"{field} must contain exactly three coordinates")
+        for coordinate in value:
+            if isinstance(coordinate, bool) or not isinstance(coordinate, (int, float)) or not math.isfinite(float(coordinate)):
+                raise ValueError(f"{field} coordinates must be finite numbers")
+
+    for index, actor in enumerate(actors):
+        if not isinstance(actor, dict):
+            raise ValueError(f"actor_behaviours[{index}] must be an object")
+        waypoints = actor.get("patrol_waypoints", [])
+        if not isinstance(waypoints, list):
+            raise ValueError(f"actor_behaviours[{index}].patrol_waypoints must be a list")
+        if len(waypoints) > 128:
+            raise ValueError(f"actor_behaviours[{index}] cannot define more than 128 patrol waypoints")
+        for waypoint_index, waypoint in enumerate(waypoints):
+            _point(waypoint, f"actor_behaviours[{index}].patrol_waypoints[{waypoint_index}]")
+        if "patrol_radius" in actor:
+            radius = actor["patrol_radius"]
+            if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(float(radius)) or not 0.5 <= float(radius) <= 100.0:
+                raise ValueError(f"actor_behaviours[{index}].patrol_radius must be between 0.5 and 100")
+        guard_zone = actor.get("guard_zone")
+        if guard_zone is not None:
+            if not isinstance(guard_zone, dict):
+                raise ValueError(f"actor_behaviours[{index}].guard_zone must be an object")
+            if "center" in guard_zone:
+                _point(guard_zone["center"], f"actor_behaviours[{index}].guard_zone.center")
+            if "radius" in guard_zone:
+                radius = guard_zone["radius"]
+                if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(float(radius)) or not 0.0 <= float(radius) <= 500.0:
+                    raise ValueError(f"actor_behaviours[{index}].guard_zone.radius must be between 0 and 500")
+
+
 def compile_gameplay(output_dir: Path, spec: dict[str, Any], audio_manifest: dict[str, Any]) -> dict[str, Any]:
+    _validate_actor_navigation_config(spec)
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "gameplay.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
     audio_events = {item["event"]: item["cue_id"] for item in spec.get("audio_bindings", [])}
