@@ -1,4 +1,5 @@
 import json
+import struct
 import pytest
 import wave
 from pathlib import Path
@@ -205,7 +206,7 @@ def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
     assert "guard_post" not in actor_source
     assert "guard_radius" not in actor_source
     assert 'if behaviour == "guard" and guard_zone_radius > 0.0:' in actor_source
-    assert 'actor_descriptor.get("patrol_waypoints"' in runtime_source
-    assert 'actor_descriptor.get("guard_zone"' in runtime_source
+    assert 'actor_config["patrol_waypoints"] = actor_descriptor.get(' in runtime_source
+    assert 'actor_config["guard_zone"] = actor_descriptor.get(' in runtime_source
     assert "NavigationSmokeNPC_A" in runtime_source
     assert "NavigationSmokeNPC_B" in runtime_source
