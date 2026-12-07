@@ -52,6 +52,10 @@ def test_windows_workflow_runs_real_install_health_task_and_uninstall_smoke_test
     assert "Uninstall left the NEXORA scheduled task registered." in workflow
     assert "installer-upgrade-preservation.txt" in workflow
     assert "In-place upgrade preserved customer data." in workflow
+    assert "Quiescing the running agent before the in-place upgrade." in workflow
+    assert ' /DISABLE' in workflow
+    assert 'Get-Process -Name "NEXORA.LocalAgent"' in workflow
+    assert "refusing to run an unsafe in-place upgrade" in workflow
     assert "Upgraded Local Agent health check passed." in workflow
     assert "Uninstall unexpectedly removed customer Foundry data." in workflow
     assert "Uninstall modified existing customer Foundry data." in workflow
