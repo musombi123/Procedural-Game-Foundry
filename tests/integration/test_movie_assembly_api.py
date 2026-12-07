@@ -176,6 +176,8 @@ def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
     assert "func _patrol(delta: float)" in actor_source
     assert "patrol_waypoint_index" in actor_source
     assert "guard_zone_center" in actor_source
+    assert "func _guard_zone(delta: float)" in actor_source
+    assert "guard_zone_radius * 0.9" in actor_source
     assert 'actor_descriptor.get("patrol_waypoints"' in runtime_source
     assert 'actor_descriptor.get("guard_zone"' in runtime_source
     assert "NavigationSmokeNPC_A" in runtime_source
