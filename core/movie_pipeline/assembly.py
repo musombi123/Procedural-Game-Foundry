@@ -665,7 +665,7 @@ func _physics_process(delta: float) -> void:
     var distance := offset.length()
     var can_detect := detection_range > 0.0 and distance <= detection_range
     if behaviour == "guard" and guard_radius > 0.0:
-        guard_offset := target.global_position - guard_post
+        var guard_offset := target.global_position - guard_post
         guard_offset.y = 0.0
         can_detect = can_detect and guard_offset.length() <= guard_radius
 
