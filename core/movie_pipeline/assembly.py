@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -598,7 +599,7 @@ func _on_body_entered(body: Node3D) -> void:
         queue_free()
 '''
 
-def assemble_movie_game(project_folder: Path, pipeline: Any, godot_executable: str) -> dict[str, Any]:
+def _assemble_movie_game_into(project_folder: Path, pipeline: Any, godot_executable: str, destination: Path) -> dict[str, Any]:
     records = {item.stage: item for item in pipeline.stages}
     if any(records[item].state != StageState.APPROVED for item in APPROVED_INPUTS):
         raise ValueError("All stages through Gameplay must be APPROVED before assembly")
@@ -619,9 +620,7 @@ def assemble_movie_game(project_folder: Path, pipeline: Any, godot_executable: s
     actors_manifest = json.loads(actors_manifest_path.read_text(encoding="utf-8"))
     actors_spec = json.loads(actors_spec_path.read_text(encoding="utf-8"))
     gameplay_manifest = json.loads(gameplay_manifest_path.read_text(encoding="utf-8"))
-    destination = project_folder / "game"
-    if destination.exists():
-        shutil.rmtree(destination)
+    destination.mkdir(parents=True, exist_ok=False)
     scripts = destination / "scripts"
     runtime = scripts / "runtime"
     assets = destination / "assets"
@@ -855,6 +854,37 @@ screen/immersive_mode=true
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
+
+
+def assemble_movie_game(project_folder: Path, pipeline: Any, godot_executable: str) -> dict[str, Any]:
+    """Build and validate in a sibling staging directory, then atomically promote it.
+
+    The last approved game directory is not touched until all imports and smoke
+    tests pass. A failed generation leaves the previous game byte-for-byte intact.
+    """
+    root = project_folder.resolve()
+    staging = root / f".game-staging-{uuid4().hex}"
+    final = root / "game"
+    backup = root / f".game-backup-{uuid4().hex}"
+    try:
+        manifest = _assemble_movie_game_into(root, pipeline, godot_executable, staging)
+        if final.exists():
+            final.replace(backup)
+        try:
+            staging.replace(final)
+        except Exception:
+            if backup.exists() and not final.exists():
+                backup.replace(final)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        return manifest
+    except Exception:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if backup.exists() and not final.exists():
+            backup.replace(final)
+        raise
 
 def register_assembly_routes(app, manager_provider):
     router = APIRouter()
