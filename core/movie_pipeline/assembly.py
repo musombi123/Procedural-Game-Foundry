@@ -360,6 +360,12 @@ func _bind_actor_behaviours(visuals: Node) -> void:
         for actor_descriptor in actor_spec.get("actors", []):
             if str(actor_descriptor.get("id", "")) == actor_id:
                 actor_config["origin"] = actor_descriptor.get("position", [0.0, 0.0, 0.0])
+                actor_config["patrol_waypoints"] = actor_descriptor.get(
+                    "patrol_waypoints", actor_config.get("patrol_waypoints", [])
+                )
+                actor_config["guard_zone"] = actor_descriptor.get(
+                    "guard_zone", actor_config.get("guard_zone", {})
+                )
                 break
         rig.set_script(ACTOR_SCRIPT)
         rig.call("configure", actor_config, player, director)
@@ -634,6 +640,10 @@ var navigation_agent: NavigationAgent3D
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
 var patrol_radius := 3.0
+var patrol_waypoints: Array[Vector3] = []
+var patrol_waypoint_index := 0
+var guard_zone_center := Vector3.ZERO
+var guard_zone_radius := 0.0
 var attack_cooldown_duration := 1.2
 var attack_cooldown := 0.0
 var lost_target_grace := 2.5
@@ -659,6 +669,18 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
         spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
+    for waypoint_data in config.get("patrol_waypoints", []):
+        if waypoint_data is Array and waypoint_data.size() >= 3:
+            patrol_waypoints.append(Vector3(
+                float(waypoint_data[0]), float(waypoint_data[1]), float(waypoint_data[2])
+            ))
+    var guard_zone: Dictionary = config.get("guard_zone", {})
+    var guard_center_data: Array = guard_zone.get("center", origin_data)
+    if guard_center_data.size() >= 3:
+        guard_zone_center = Vector3(
+            float(guard_center_data[0]), float(guard_center_data[1]), float(guard_center_data[2])
+        )
+    guard_zone_radius = clampf(float(guard_zone.get("radius", 0.0)), 0.0, 500.0)
     _patrol_phase = float(abs(actor_id.hash()) % 628) / 100.0
     match behaviour:
         "patrol":
@@ -779,14 +801,23 @@ func _move_toward(destination: Vector3, delta: float) -> void:
     look_at(global_position + direction, Vector3.UP)
 
 func _patrol(delta: float) -> void:
+    if not patrol_waypoints.is_empty():
+        patrol_waypoint_index = patrol_waypoint_index % patrol_waypoints.size()
+        var destination := patrol_waypoints[patrol_waypoint_index]
+        if global_position.distance_to(destination) <= 0.55:
+            patrol_waypoint_index = (patrol_waypoint_index + 1) % patrol_waypoints.size()
+            destination = patrol_waypoints[patrol_waypoint_index]
+        _navigate_toward(destination, delta)
+        return
     var phase := Time.get_ticks_msec() / 1800.0 + _patrol_phase
     var destination := spawn_origin + Vector3(cos(phase) * patrol_radius, 0.0, sin(phase) * patrol_radius)
-    _move_toward(destination, delta)
+    _navigate_toward(destination, delta)
 
 func _return_to_post(delta: float) -> void:
     var current_world := global_position
-    if current_world.distance_to(spawn_origin) > 0.35:
-        _navigate_toward(spawn_origin, delta)
+    var post := guard_zone_center if guard_zone_radius > 0.0 else spawn_origin
+    if current_world.distance_to(post) > 0.35:
+        _navigate_toward(post, delta)
 
 func _attack_target() -> void:
     if attack_cooldown > 0.0 or not is_instance_valid(director):
@@ -970,6 +1001,44 @@ func _run_checks() -> void:
     var nav_path := NavigationServer3D.map_get_path(navigation_map, nav_start, nav_goal, true)
     if nav_path.size() < 2:
         _fail("generated navigation map could not route between walkable test points")
+        return
+    # Two independently configured patrol NPCs must share the baked map while
+    # retaining separate waypoint targets.
+    var npc_a := Node3D.new()
+    npc_a.name = "NavigationSmokeNPC_A"
+    npc_a.set_script(load("res://scripts/ActorBehaviour.gd"))
+    game.add_child(npc_a)
+    npc_a.global_position = nav_start
+    npc_a.call("configure", {
+        "actor_id": "navigation-smoke-a", "behaviour": "patrol",
+        "move_speed": 1.5, "detection_range": 0.0,
+        "patrol_waypoints": [[nav_goal.x, nav_goal.y, nav_goal.z]]
+    }, player, director)
+    var npc_b := Node3D.new()
+    npc_b.name = "NavigationSmokeNPC_B"
+    npc_b.set_script(load("res://scripts/ActorBehaviour.gd"))
+    game.add_child(npc_b)
+    npc_b.global_position = nav_goal
+    npc_b.call("configure", {
+        "actor_id": "navigation-smoke-b", "behaviour": "patrol",
+        "move_speed": 1.5, "detection_range": 0.0,
+        "patrol_waypoints": [[nav_start.x, nav_start.y, nav_start.z]]
+    }, player, director)
+    await physics_frame
+    await physics_frame
+    var npc_agent_a := npc_a.get_node_or_null("NavigationAgent") as NavigationAgent3D
+    var npc_agent_b := npc_b.get_node_or_null("NavigationAgent") as NavigationAgent3D
+    if npc_agent_a == null or npc_agent_b == null:
+        _fail("multi-NPC smoke actors did not create independent navigation agents")
+        return
+    if npc_agent_a.get_navigation_map() != npc_agent_b.get_navigation_map():
+        _fail("multi-NPC smoke actors are not using the same navigation map")
+        return
+    if npc_agent_a.target_position.distance_to(npc_agent_b.target_position) < 1.0:
+        _fail("multi-NPC smoke actors did not retain independent patrol targets")
+        return
+    if npc_agent_a.is_navigation_finished() or npc_agent_b.is_navigation_finished():
+        _fail("multi-NPC smoke actors did not receive active navigation paths")
         return
     if game.get_node_or_null("ActorsAndPropsAsset") == null:
         _fail("actors/props GLB was not instantiated")
