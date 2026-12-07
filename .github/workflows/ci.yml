@@ -85,7 +85,7 @@ jobs:
               "godot": version(["godot", "--version"]),
           }
           Path("${{ runner.temp }}/nexora-source-provenance/source-toolchain.json").write_text(
-              json.dumps(payload, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(payload, indent=2) + "\n", encoding="utf-8"
           )
           PY
       - uses: actions/upload-artifact@v4
@@ -219,10 +219,10 @@ jobs:
               ],
           }
           (provenance_dir / "build-provenance.json").write_text(
-              json.dumps(payload, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+              json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
           )
           (provenance_dir / "SHA256SUMS").write_text(
-              "".join(f"{item['sha256']}  {item['path']}\\n" for item in payload["exports"]),
+              "".join(f"{item['sha256']}  {item['path']}\n" for item in payload["exports"]),
               encoding="utf-8",
           )
           PY
@@ -232,5 +232,6 @@ jobs:
           path: |
             ${{ runner.temp }}/nexora-export-game/build/linux/NexoraFoundry.x86_64
             ${{ runner.temp }}/nexora-export-game/build/android/NexoraFoundry-debug.apk
+            ${{ runner.temp }}/nexora-export-game/build/provenance/
           if-no-files-found: error
           retention-days: 14
