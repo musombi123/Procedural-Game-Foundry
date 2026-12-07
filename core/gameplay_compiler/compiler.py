@@ -213,6 +213,9 @@ func damage_player(amount: int) -> void:
         else:
             lose_game()
 
+func set_player(player: Node3D) -> void:
+    player_ref = player
+
 func set_checkpoint(checkpoint_id: String, world_position: Vector3 = Vector3.ZERO) -> void:
     var normalized_id := checkpoint_id.strip_edges()
     if normalized_id.is_empty():
