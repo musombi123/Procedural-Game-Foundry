@@ -19,7 +19,7 @@ from core.asset_registry.gltf_validator import validate_gltf
 
 
 OBJECTIVE_TYPES = {"collect", "interact", "defeat", "reach", "survive"}
-RESOURCE_REFERENCE = re.compile(r"""res://([^"'\\s<>]+)""")
+RESOURCE_REFERENCE = re.compile(r"""res://([^"'\s<>]+)""")
 TEXT_EXTENSIONS = {".gd", ".tscn", ".tres", ".godot", ".json", ".cfg"}
 
 REQUIRED_ARTIFACTS = (
@@ -429,16 +429,17 @@ def validate_assembled_game(project_dir: Path) -> dict[str, Any]:
     ))
 
     artifacts: list[dict[str, Any]] = []
+    artifact_errors: list[str] = []
     if root.is_dir():
         for artifact in sorted(root.rglob("*")):
-            if not artifact.is_file() or ".godot" in artifact.parts:
+            if ".godot" in artifact.parts or artifact.name == "assembly-manifest.json":
                 continue
-            if artifact.name == "assembly-manifest.json":
+            if artifact.is_symlink():
+                artifact_errors.append(f"Artifact is a symlink: {artifact.relative_to(root).as_posix()}")
+                continue
+            if not artifact.is_file():
                 continue
             relative = artifact.relative_to(root).as_posix()
-            if artifact.is_symlink():
-                resource_errors.append(f"Artifact is a symlink: {relative}")
-                continue
             digest = hashlib.sha256()
             with artifact.open("rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -448,6 +449,15 @@ def validate_assembled_game(project_dir: Path) -> dict[str, Any]:
                 "size_bytes": artifact.stat().st_size,
                 "sha256": digest.hexdigest(),
             })
+
+    checks.append(_Check(
+        "artifact_integrity",
+        not artifact_errors,
+        "All project artifacts are regular files with SHA-256 checksums."
+        if not artifact_errors
+        else "Unsafe symbolic-link artifacts were found.",
+        tuple(artifact_errors),
+    ))
 
     return {
         "schema_version": "1.0",
