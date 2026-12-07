@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
-from threading import Lock
+from uuid import uuid4
 from typing import Any
 from uuid import uuid4
 
@@ -513,8 +513,11 @@ func _try_interact() -> void:
 
 def _actor_script() -> str:
     return r'''extends Node3D
+signal state_changed(previous_state: String, next_state: String)
+enum State { IDLE, PATROL, GUARD, ALERT, CHASE, ATTACK, RETURN, DEAD }
 var actor_id := ""
 var behaviour := "idle"
+var state: State = State.IDLE
 var move_speed := 2.5
 var detection_range := 10.0
 var attack_range := 1.8
@@ -522,46 +525,196 @@ var damage := 10
 var health := 50
 var target: Node3D
 var director: Node
+var navigation_agent: NavigationAgent3D
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
+var patrol_radius := 3.0
+var attack_cooldown_duration := 1.2
 var attack_cooldown := 0.0
+var lost_target_grace := 2.5
+var lost_target_timer := 0.0
+var _defeat_reported := false
+var _patrol_phase := 0.0
+
 func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> void:
     actor_id = str(config.get("actor_id", ""))
     behaviour = str(config.get("behaviour", "idle"))
-    move_speed = float(config.get("move_speed", 2.5))
-    detection_range = float(config.get("detection_range", 10.0))
-    attack_range = float(config.get("attack_range", 1.8))
-    damage = int(config.get("damage", 10))
+    move_speed = clampf(float(config.get("move_speed", 2.5)), 0.0, 20.0)
+    detection_range = clampf(float(config.get("detection_range", 10.0)), 0.0, 100.0)
+    attack_range = clampf(float(config.get("attack_range", 1.8)), 0.1, 20.0)
+    damage = maxi(0, int(config.get("damage", 10)))
     target = player
     director = gameplay_director
+    navigation_agent = NavigationAgent3D.new()
+    navigation_agent.name = "NavigationAgent"
+    navigation_agent.path_desired_distance = 0.5
+    navigation_agent.target_desired_distance = maxf(attack_range * 0.8, 0.8)
+    navigation_agent.radius = 0.45
+    add_child(navigation_agent)
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
-    spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
-func _process(delta: float) -> void:
-    var actor_world_position := spawn_origin + global_position
-    if behaviour == "patrol":
-        var phase := sin(Time.get_ticks_msec() / 1600.0) * 3.0
-        global_position.x = phase
-    elif behaviour in ["chase", "attack"] and is_instance_valid(target):
-        var offset := target.global_position - actor_world_position
-        var distance := offset.length()
-        if distance <= detection_range and distance > attack_range:
-            offset.y = 0.0
-            global_position += offset.normalized() * move_speed * delta
-        elif distance <= attack_range:
-            attack_cooldown -= delta
-            if attack_cooldown <= 0.0 and is_instance_valid(director):
-                director.damage_player(damage)
-                attack_cooldown = 1.2
+    if origin_data.size() >= 3:
+        spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
+    _patrol_phase = float(abs(actor_id.hash()) % 628) / 100.0
+    match behaviour:
+        "patrol":
+            _set_state(State.PATROL)
+        "guard":
+            _set_state(State.GUARD)
+        "chase", "attack":
+            _set_state(State.ALERT)
+        _:
+            _set_state(State.IDLE)
+
+func _physics_process(delta: float) -> void:
+    if state == State.DEAD:
+        return
+    if attack_cooldown > 0.0:
+        attack_cooldown = maxf(0.0, attack_cooldown - delta)
+    if not is_instance_valid(target):
+        _set_state(State.IDLE)
+        return
+
+    var actor_world_position := global_position
+    var offset := target.global_position - actor_world_position
+    offset.y = 0.0
+    var distance := offset.length()
+    var can_detect := detection_range > 0.0 and distance <= detection_range
+
+    if behaviour == "idle":
+        _set_state(State.IDLE)
+        return
+    if can_detect:
+        lost_target_timer = 0.0
+        if distance <= attack_range:
+            _set_state(State.ATTACK)
+            _attack_target()
+        else:
+            _set_state(State.CHASE)
+            _navigate_toward(target.global_position, delta)
+        return
+
+    if state in [State.CHASE, State.ATTACK, State.ALERT]:
+        lost_target_timer += delta
+        if lost_target_timer < lost_target_grace:
+            _set_state(State.ALERT)
+            return
+        _set_state(State.RETURN)
+
+    match behaviour:
+        "patrol":
+            _set_state(State.PATROL)
+            _patrol(delta)
+        "guard":
+            _set_state(State.GUARD)
+            _return_to_post(delta)
+        "chase", "attack":
+            if state == State.RETURN:
+                _return_to_post(delta)
+                if global_position.distance_to(spawn_origin) <= 0.35:
+                    # Remain in RETURN at the post until the player is detected again.
+                    lost_target_timer = lost_target_grace
+        _:
+            _set_state(State.IDLE)
+
+func _set_state(next_state: State) -> void:
+    if state == next_state:
+        return
+    var previous := state
+    state = next_state
+    state_changed.emit(_state_name(previous), _state_name(next_state))
+
+func _state_name(value: State) -> String:
+    match value:
+        State.IDLE: return "idle"
+        State.PATROL: return "patrol"
+        State.GUARD: return "guard"
+        State.ALERT: return "alert"
+        State.CHASE: return "chase"
+        State.ATTACK: return "attack"
+        State.RETURN: return "return"
+        State.DEAD: return "dead"
+    return "unknown"
+
+func _navigation_map_ready() -> bool:
+    if not is_instance_valid(navigation_agent) or not navigation_agent.is_inside_tree():
+        return false
+    var map := navigation_agent.get_navigation_map()
+    if not map.is_valid():
+        return false
+    return NavigationServer3D.map_get_iteration_id(map) > 0
+
+func _navigate_toward(destination: Vector3, delta: float) -> void:
+    if move_speed <= 0.0:
+        return
+    if not is_instance_valid(navigation_agent):
+        _move_toward(destination, delta)
+        return
+    navigation_agent.target_position = destination
+    if _navigation_map_ready():
+        var next_position := navigation_agent.get_next_path_position()
+        if navigation_agent.is_navigation_finished():
+            # The map is authoritative: do not bypass a missing/finished path with direct steering.
+            return
+        if next_position.distance_to(global_position) > 0.1:
+            _move_toward(next_position, delta)
+        return
+    # No baked/registered navigation map: retain the bounded legacy steering fallback.
+    _move_toward(destination, delta)
+
+func _move_toward(destination: Vector3, delta: float) -> void:
+    if move_speed <= 0.0:
+        return
+    var current_world := global_position
+    var direction := destination - current_world
+    direction.y = 0.0
+    if direction.length_squared() < 0.01:
+        return
+    direction = direction.normalized()
+    global_position += direction * move_speed * delta
+    look_at(global_position + direction, Vector3.UP)
+
+func _patrol(delta: float) -> void:
+    var phase := Time.get_ticks_msec() / 1800.0 + _patrol_phase
+    var destination := spawn_origin + Vector3(cos(phase) * patrol_radius, 0.0, sin(phase) * patrol_radius)
+    _move_toward(destination, delta)
+
+func _return_to_post(delta: float) -> void:
+    var current_world := global_position
+    if current_world.distance_to(spawn_origin) > 0.35:
+        _navigate_toward(spawn_origin, delta)
+
+func _attack_target() -> void:
+    if attack_cooldown > 0.0 or not is_instance_valid(director):
+        return
+    if target.has_method("take_damage"):
+        target.take_damage(damage)
+    elif director.has_method("damage_player"):
+        director.damage_player(damage)
+    attack_cooldown = 1.2
+
 func take_damage(amount: int) -> void:
-    health = maxi(0, health - maxi(amount, 0))
-    if health == 0:
+    if state == State.DEAD or amount <= 0:
+        return
+    health = maxi(0, health - amount)
+    if health > 0:
+        if is_instance_valid(target):
+            _set_state(State.ALERT)
+        return
+    _defeat()
+
+func _defeat() -> void:
+    if _defeat_reported:
+        return
+    _defeat_reported = true
+    _set_state(State.DEAD)
+    if is_instance_valid(director):
         var current_definition: Dictionary = director.get("definition")
         for mission in current_definition.get("missions", []):
             for objective in mission.get("objectives", []):
-                if objective.get("kind") == "defeat" and objective.get("target_id") == actor_id:
-                    director.advance_objective(str(objective.id))
-        queue_free()
+                if str(objective.get("kind", "")) == "defeat" and str(objective.get("target_id", "")) == actor_id:
+                    director.advance_objective(str(objective.get("id", "")))
+    queue_free()
 '''
 
 def _prop_script() -> str:
