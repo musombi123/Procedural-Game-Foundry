@@ -594,6 +594,8 @@ var health := 50
 var target: Node3D
 var director: Node
 var navigation_agent: NavigationAgent3D
+var navigation_target := Vector3.ZERO
+var navigation_target_set := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
@@ -734,28 +736,36 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
     if not is_instance_valid(navigation_agent):
         _move_toward(destination, delta)
         return
-    navigation_agent.target_position = destination
+    if not navigation_target_set or navigation_target.distance_to(destination) > 0.5:
+        navigation_agent.target_position = destination
+        navigation_target = destination
+        navigation_target_set = true
     if _navigation_map_ready():
         var next_position := navigation_agent.get_next_path_position()
         if navigation_agent.is_navigation_finished():
             # The map is authoritative: do not bypass a missing/finished path with direct steering.
             return
         if next_position.distance_to(global_position) > 0.1:
-            _move_toward(next_position, delta)
+            _move_toward(next_position, delta, true)
         return
     # No baked/registered navigation map: retain the bounded legacy steering fallback.
     _move_toward(destination, delta)
 
-func _move_toward(destination: Vector3, delta: float) -> void:
+func _move_toward(destination: Vector3, delta: float, follow_navigation_height: bool = false) -> void:
     if move_speed <= 0.0:
         return
     var current_world := global_position
     var direction := destination - current_world
     direction.y = 0.0
-    if direction.length_squared() < 0.01:
+    var horizontal_distance := direction.length()
+    if horizontal_distance < 0.01:
         return
-    direction = direction.normalized()
-    global_position += direction * move_speed * delta
+    var step_distance := minf(move_speed * delta, horizontal_distance)
+    var step_ratio := step_distance / maxf(horizontal_distance, 0.001)
+    direction /= horizontal_distance
+    global_position += direction * step_distance
+    if follow_navigation_height:
+        global_position.y = lerpf(current_world.y, destination.y, step_ratio)
     look_at(global_position + direction, Vector3.UP)
 
 func _patrol(delta: float) -> void:
