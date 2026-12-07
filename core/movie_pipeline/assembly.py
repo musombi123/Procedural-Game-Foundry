@@ -221,8 +221,6 @@ func _build_navigation() -> void:
         push_error("Navigation bake aborted: approved terrain produced no triangles")
         return
 
-    var navigation_region := NavigationRegion3D.new()
-    navigation_region.name = "GeneratedNavigationRegion"
     var navigation_mesh := NavigationMesh.new()
     navigation_mesh.agent_height = 1.8
     navigation_mesh.agent_radius = 0.4
@@ -231,8 +229,6 @@ func _build_navigation() -> void:
     navigation_mesh.cell_size = 0.25
     navigation_mesh.cell_height = 0.25
     navigation_mesh.region_min_size = 2.0
-    navigation_region.navigation_mesh = navigation_mesh
-    add_child(navigation_region)
 
     var source_geometry := NavigationMeshSourceGeometryData3D.new()
     source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
@@ -279,14 +275,23 @@ func _build_navigation() -> void:
     while not navigation_bake_finished:
         await get_tree().process_frame
     if navigation_mesh.get_polygon_count() <= 0:
-        navigation_region.queue_free()
         push_error("Navigation bake failed: no walkable polygons were generated")
         return
+    # Register the completed mesh only after baking. Assigning an empty mesh to
+    # a region before the async bake does not reliably publish the mutated data.
+    var navigation_region := NavigationRegion3D.new()
+    navigation_region.name = "GeneratedNavigationRegion"
+    navigation_region.navigation_mesh = navigation_mesh
+    add_child(navigation_region)
     # Give the NavigationServer a physics frame to register the baked region.
     await get_tree().physics_frame
     var navigation_map: RID = get_world_3d().get_navigation_map()
     if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
         push_error("Navigation bake failed: generated map did not synchronise")
+        navigation_region.queue_free()
+        return
+    if NavigationServer3D.map_get_regions(navigation_map).is_empty():
+        push_error("Navigation bake failed: completed region was not registered on the world map")
         navigation_region.queue_free()
         return
     navigation_bake_succeeded = true
