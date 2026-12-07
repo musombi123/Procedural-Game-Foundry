@@ -31,6 +31,7 @@ export default function App() {
   const [world, setWorld] = useState<WorldDocument>(initialWorld(784215));
   const worldRef = useRef(world);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const worldLoadRequestRef = useRef(0);
   const undoStack = useRef<WorldDocument[]>([]);
   const redoStack = useRef<WorldDocument[]>([]);
   const [selectedObject, setSelectedObject] = useState("");
@@ -66,6 +67,7 @@ export default function App() {
     }
   }
   async function loadWorld(projectId: string) {
+    const requestId = ++worldLoadRequestRef.current;
     const cacheKey = "nexora:world-recovery:" + projectId;
     let cachedDocument: WorldDocument | null = null;
     let cachedDirty = false;
@@ -91,9 +93,10 @@ export default function App() {
       return;
     }
     try {
-      const response = await localAgentFetch(API + "/api/projects/" + projectId + "/world");
+      const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(projectId) + "/world");
       if (!response.ok) throw new Error("World load unavailable");
       const document = await response.json() as WorldDocument;
+      if (requestId !== worldLoadRequestRef.current) return;
       const restored = { ...document, terrain_edits: document.terrain_edits ?? [] };
       worldRef.current = restored; undoStack.current = []; redoStack.current = [];
       setWorld(restored);
@@ -102,6 +105,7 @@ export default function App() {
       setSelectedObject("");
       setStatus("World loaded · seed " + document.seed);
     } catch {
+      if (requestId !== worldLoadRequestRef.current) return;
       const project = projects.find((item) => item.id === projectId);
       const fallback = cachedDocument ?? initialWorld(project?.project.seed ?? 784215);
       worldRef.current = fallback; undoStack.current = []; redoStack.current = [];
@@ -154,6 +158,7 @@ export default function App() {
       });
       if (!response.ok) throw new Error((await response.json()).detail ?? "Project creation failed");
       const project = await response.json() as Project;
+      worldLoadRequestRef.current += 1;
       await refresh(false);
       setProjects((current) => current.some((item) => item.id === project.id) ? current : [project, ...current]);
       setSelected(project.id);
