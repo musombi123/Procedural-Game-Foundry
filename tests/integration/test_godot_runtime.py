@@ -82,12 +82,16 @@ def test_compiled_gameplay_scripts_parse_in_godot(tmp_path):
     assert "Parse Error" not in output, output
 
 
-def _write_minimal_glb(path, node_names):
+def _write_minimal_glb(path, node_names, node_translations=None):
     import json
     import struct
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    nodes = [{"name": name} for name in node_names]
+    node_translations = node_translations or {}
+    nodes = [
+        {"name": name, **({"translation": node_translations[name]} if name in node_translations else {})}
+        for name in node_names
+    ]
     document = {
         "asset": {"version": "2.0", "generator": "PGF integration fixture"},
         "scene": 0,
@@ -118,11 +122,32 @@ def test_movie_pipeline_assembles_and_runs_gameplay_end_to_end(tmp_path):
     root = project / "movie_pipeline"
     _write_minimal_glb(root / "player/revision-0/player-avatar.glb", ["AvatarRig"])
     _write_minimal_glb(root / "environment/environment.glb", ["Terrain"])
-    (root / "environment/world-spec.json").write_text(json.dumps({"dimensions":[48,48,48],"terrain":{"segments":8,"amplitude":1,"frequency":0.03},"landmarks":[],"props":[]}))
-    _write_minimal_glb(root / "actors-props/revision-0/actors-props.glb", ["guard-1_rig", "key-1"])
-    actors_manifest = {"actors":[{"id":"guard-1","rig":"guard-1_rig"}],"props":[{"id":"key-1"}]}
-    actors_spec = {"actors":[{"id":"guard-1","position":[2,0,0],"scale":1}],
-                   "props":[{"id":"key-1","position":[1,0,0],"scale":1}]}
+    world_spec = {
+        "dimensions": [48, 48, 48],
+        "terrain": {"segments": 24, "amplitude": 1, "frequency": 0.03},
+        "navigation": {"generate_walkable_surface": True},
+        "spawn": {"position": [0, 0, 18], "clear_radius": 5},
+        "landmarks": [{
+            "id": "central-blocker", "position": [0, 0, 0],
+            "footprint": [8, 6, 8], "collision": True, "navigation_blocker": True
+        }],
+        "props": []
+    }
+    (root / "environment/world-spec.json").write_text(json.dumps(world_spec))
+    actor_translations = {"guard-1_rig": [-14, 0, 0], "guard-2_rig": [14, 0, 0]}
+    _write_minimal_glb(
+        root / "actors-props/revision-0/actors-props.glb",
+        ["guard-1_rig", "guard-2_rig", "key-1"],
+        actor_translations
+    )
+    actors_manifest = {"actors":[
+        {"id":"guard-1","rig":"guard-1_rig"},
+        {"id":"guard-2","rig":"guard-2_rig"}
+    ],"props":[{"id":"key-1"}]}
+    actors_spec = {"actors":[
+        {"id":"guard-1","position":[-14,0,0],"scale":1},
+        {"id":"guard-2","position":[14,0,0],"scale":1}
+    ],"props":[{"id":"key-1","position":[10,0,12],"scale":1}]}
     (root / "actors-props/revision-0/actors-props.manifest.json").write_text(json.dumps(actors_manifest))
     (root / "actors-props/revision-0/actors-props.json").write_text(json.dumps(actors_spec))
     audio_dir = root / "audio/revision-0"
@@ -139,7 +164,15 @@ def test_movie_pipeline_assembles_and_runs_gameplay_end_to_end(tmp_path):
         "missions":[{"id":"mission-1","title":"Find the key","description":"Collect the key","objectives":[
             {"id":"collect-key","title":"Collect key","description":"Pick up the key","kind":"collect","target_id":"key-1","required_count":1},
             {"id":"defeat-guard","title":"Defeat guard","description":"Defeat the guard","kind":"defeat","target_id":"guard-1","required_count":1}]}],
-        "actor_behaviours":[{"actor_id":"guard-1","behaviour":"patrol","move_speed":2.5,"detection_range":10,"attack_range":1.8,"damage":10}],
+        "actor_behaviours":[
+            {"actor_id":"guard-1","behaviour":"patrol","move_speed":2.5,"detection_range":0,
+             "attack_range":1.8,"damage":10,"patrol_waypoints":[
+                 {"id":"west-north","position":[-14,0,8]},
+                 {"id":"west-south","position":[-14,0,-8]}
+             ]},
+            {"actor_id":"guard-2","behaviour":"guard","move_speed":2.2,"detection_range":12,
+             "attack_range":1.8,"damage":8,"guard_zone":{"center":[14,0,0],"radius":10}}
+        ],
         "interactions":[{"prop_id":"key-1","action":"collect","objective_id":"collect-key","item_id":"key"}],
         "audio_bindings":[{"event":"objective_complete","cue_id":"pickup-sfx"}],
         "win_condition":"all_objectives_complete","lose_condition":"health_depleted",
