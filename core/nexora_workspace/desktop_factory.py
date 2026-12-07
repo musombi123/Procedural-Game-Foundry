@@ -171,6 +171,30 @@ def validate_monetization_manifest(payload: Any) -> dict[str, Any]:
 PUBLISHING_KEYRING_SERVICE = "NEXORA Android release signing"
 
 
+def validate_android_keystore_file(path: Path, alias: str, password: str) -> None:
+    """Verify the keystore password and requested alias with the local JDK keytool.
+
+    The password is passed through a child-process environment variable, never
+    as a command-line argument. No keystore bytes or password leave this device.
+    """
+    keytool = shutil.which("keytool")
+    if not keytool:
+        raise RuntimeError("A local Java keytool installation is required to validate Android signing credentials.")
+    env = os.environ.copy()
+    env["NEXORA_ANDROID_KEYSTORE_PASSWORD"] = password
+    try:
+        result = subprocess.run(
+            [keytool, "-list", "-keystore", str(path), "-storepass:env",
+             "NEXORA_ANDROID_KEYSTORE_PASSWORD", "-alias", alias],
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+            shell=False, check=False, env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("The local Java keytool could not validate the Android keystore.") from exc
+    if result.returncode != 0:
+        raise ValueError("The keystore password or key alias is invalid, or the keystore is unreadable.")
+
+
 def get_android_release_signing_environment(folder: Path, owner_id: str, project_id: str | None = None) -> dict[str, str] | None:
     """Return signing variables only to the local Godot build process.
 
@@ -182,8 +206,12 @@ def get_android_release_signing_environment(folder: Path, owner_id: str, project
     try:
         settings = json.loads(metadata_path.read_text(encoding="utf-8"))
         record = settings.get("android_signing", {})
-        keystore_path = Path(str(record.get("keystore_path") or "")).expanduser().resolve()
+        stored_path = Path(str(record.get("keystore_path") or "")).expanduser()
+        if stored_path.is_symlink():
+            return None
+        keystore_path = stored_path.resolve()
         alias = str(record.get("key_alias") or "").strip()
+        expected_digest = str(record.get("sha256") or "").lower()
         project_key = hashlib.sha256(str(project_id or folder.name).encode("utf-8")).hexdigest()[:24]
         owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()[:24]
         agent_root = Path(os.environ.get("NEXORA_LOCAL_AGENT_DATA", str(Path.home() / ".nexora-local-agent"))).expanduser().resolve()
@@ -192,6 +220,8 @@ def get_android_release_signing_environment(folder: Path, owner_id: str, project
             not record.get("configured") or not keystore_path.is_file() or not alias
             or keystore_path.parent != expected_root
             or keystore_path.name not in {project_key + ".jks", project_key + ".keystore"}
+            or not re.fullmatch(r"[a-f0-9]{64}", expected_digest)
+            or hashlib.sha256(keystore_path.read_bytes()).hexdigest() != expected_digest
         ):
             return None
         import keyring

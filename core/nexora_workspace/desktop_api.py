@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.asset_registry.registry import AssetRegistry
-from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest, get_android_release_signing_environment, PUBLISHING_KEYRING_SERVICE
+from core.nexora_workspace.desktop_factory import _levels_path, validate_level_manifest, validate_monetization_manifest, get_android_release_signing_environment, validate_android_keystore_file, PUBLISHING_KEYRING_SERVICE
 from core.nexora_workspace.local_factory import (
     _archive_project, _atomic_json, _ensure_project_layout, _project, _safe_extract,
     EXCLUDED_DIRS, MAX_BACKUP_BYTES,
@@ -600,6 +600,10 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
         project_key = hashlib.sha256(pid.encode("utf-8")).hexdigest()[:24]
         credential_root = agent_root / "credentials" / owner_key
         credential_root.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(credential_root, 0o700)
+        except OSError:
+            pass
         destination = credential_root / (project_key + suffix)
         temporary = destination.with_suffix(destination.suffix + ".tmp")
         try:
@@ -608,9 +612,21 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
                 os.chmod(temporary, 0o600)
             except OSError:
                 pass
+            try:
+                validate_android_keystore_file(temporary, key_alias, keystore_password)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(503, str(exc)) from exc
             temporary.replace(destination)
             import keyring
             keyring.set_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android", keystore_password)
+        except HTTPException:
+            # Validation happens before replacing the existing keystore. Keep
+            # previously configured credentials intact when a replacement is rejected.
+            try: temporary.unlink(missing_ok=True)
+            except OSError: pass
+            raise
         except Exception as exc:
             try: temporary.unlink(missing_ok=True)
             except OSError: pass

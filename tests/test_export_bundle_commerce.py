@@ -213,7 +213,8 @@ def test_android_signing_helper_uses_project_bound_os_vault_entry(tmp_path, monk
     credential_root = agent_root / "credentials" / owner_key
     credential_root.mkdir(parents=True)
     keystore = credential_root / (project_key + ".jks")
-    keystore.write_bytes(b"keystore-placeholder")
+    keystore_bytes = b"keystore-placeholder"
+    keystore.write_bytes(keystore_bytes)
     project = tmp_path / "project"
     metadata_dir = project / ".nexora"
     metadata_dir.mkdir(parents=True)
@@ -222,6 +223,7 @@ def test_android_signing_helper_uses_project_bound_os_vault_entry(tmp_path, monk
             "configured": True,
             "keystore_path": str(keystore),
             "key_alias": "release",
+            "sha256": hashlib.sha256(keystore_bytes).hexdigest(),
         }
     }), encoding="utf-8")
     requested = {}
