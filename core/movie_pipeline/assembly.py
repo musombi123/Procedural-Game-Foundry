@@ -976,6 +976,43 @@ func _run_checks() -> void:
     if nav_path.size() < 2:
         _fail("generated navigation map could not route between walkable test points")
         return
+    # Exercise two independent NPC controllers against the same registered map.
+    var npc_a := Node3D.new()
+    npc_a.name = "NavigationSmokeNPC_A"
+    npc_a.set_script(load("res://scripts/ActorBehaviour.gd"))
+    game.add_child(npc_a)
+    npc_a.global_position = nav_start
+    npc_a.call("configure", {
+        "actor_id": "navigation-smoke-a", "behaviour": "patrol",
+        "move_speed": 1.5, "detection_range": 0.0,
+        "patrol_waypoints": [[nav_goal.x, nav_goal.y, nav_goal.z]]
+    }, player, director)
+    var npc_b := Node3D.new()
+    npc_b.name = "NavigationSmokeNPC_B"
+    npc_b.set_script(load("res://scripts/ActorBehaviour.gd"))
+    game.add_child(npc_b)
+    npc_b.global_position = nav_goal
+    npc_b.call("configure", {
+        "actor_id": "navigation-smoke-b", "behaviour": "patrol",
+        "move_speed": 1.5, "detection_range": 0.0,
+        "patrol_waypoints": [[nav_start.x, nav_start.y, nav_start.z]]
+    }, player, director)
+    await physics_frame
+    await physics_frame
+    var npc_agent_a := npc_a.get_node_or_null("NavigationAgent") as NavigationAgent3D
+    var npc_agent_b := npc_b.get_node_or_null("NavigationAgent") as NavigationAgent3D
+    if npc_agent_a == null or npc_agent_b == null:
+        _fail("multi-NPC smoke actors did not create independent navigation agents")
+        return
+    if npc_agent_a.get_navigation_map() != npc_agent_b.get_navigation_map():
+        _fail("multi-NPC smoke actors are not using the same navigation map")
+        return
+    if npc_agent_a.target_position.distance_to(npc_agent_b.target_position) < 1.0:
+        _fail("multi-NPC smoke actors did not retain independent patrol targets")
+        return
+    if npc_agent_a.is_navigation_finished() or npc_agent_b.is_navigation_finished():
+        _fail("multi-NPC smoke actors did not receive active navigation paths")
+        return
     if game.get_node_or_null("ActorsAndPropsAsset") == null:
         _fail("actors/props GLB was not instantiated")
         return
