@@ -8,15 +8,21 @@ The generated Godot actor controller provides IDLE, PATROL, GUARD, ALERT, CHASE,
 ### NavigationAgent3D path following
 Each configured actor now owns a Godot `NavigationAgent3D`. Chase and return movement request a path and follow `get_next_path_position()` when a registered navigation map is synchronised. If no usable map exists, the runtime uses the bounded direct-steering fallback to preserve playability for existing projects. If a valid navigation map exists but reports no route, the actor stops rather than deliberately steering through obstacles.
 
-This is **navigation-agent integration**, not automatic navmesh generation. A project must provide a baked/registered navigation map before obstacle-aware pathfinding can occur. Automatic navigation-region creation, navmesh baking from approved world geometry, route authoring and device-level navigation validation remain outstanding.
+Automatic navigation generation is now part of the assembled runtime. The assembler captures the procedurally generated terrain triangles as the walkable source surface, creates a `NavigationMesh`, and bakes it into a generated `NavigationRegion3D`. Authored landmark and prop footprints are added as projected carving obstructions so those areas are removed from the walkable surface. The bake rejects empty terrain input and reports an error if no walkable polygons are produced; the assembly smoke script now requires a non-empty generated region.
+
+This first implementation deliberately uses approved procedural terrain and declarative world-spec footprints. It does not infer walkability from arbitrary imported GLB meshes, and it does not yet support custom per-mesh navigation flags, bridges or multi-level navigation links. Baking is currently synchronous during game startup, so startup cost must be profiled on the target desktop and Android hardware before enabling larger terrain segment counts by default.
+
+Creator-authored actor behaviour now accepts bounded `patrol_waypoints`, `patrol_radius`, and `guard_zone` data. Patrol waypoints are followed through the NavigationAgent3D; actors without authored waypoints retain deterministic circular patrol. Guard zones constrain player detection to the configured radius and return the guard to its authored center. The gameplay compiler validates coordinate shape, finite numeric values, waypoint count and radius bounds before emitting gameplay data.
+
+The runtime retains the existing no-navigation-map direct-steering fallback for backward compatibility. Once a valid map is registered, navigation remains authoritative and actors do not bypass a missing route with direct steering. Actual path coverage, obstacle clearance, map synchronisation, multi-NPC behaviour and device performance still require Godot runtime validation.
 
 ## Remaining Phase 5 work
 
-1. Generate and bake NavigationRegion3D navigation meshes from approved walkable geometry; validate map synchronisation and coverage.
-2. Add creator-authored patrol waypoints, guard zones and route validation.
+1. Run Godot headless validation and inspect generated navmesh coverage, carving, map synchronisation and path reachability.
+2. Physically playtest patrol routes, guard-zone boundaries, obstacle clearance and multiple NPCs on desktop and Android.
 3. Add dialogue definitions, interaction routing and conversation state.
 4. Add mission reward/failure rules and checkpoint/death/respawn integration.
-5. Expand headless and device playtests for perception, path following, combat, defeat progression and performance.
+5. Profile navigation bake startup cost and NPC path-query performance; move to asynchronous baking or cached navigation data if measurements justify it.
 
 ## Safety and execution boundary
 
