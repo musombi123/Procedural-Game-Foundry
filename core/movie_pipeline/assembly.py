@@ -207,38 +207,38 @@ func _build_navigation() -> void:
     var source_geometry := NavigationMeshSourceGeometryData3D.new()
     source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
     # Carve authored static landmarks and props out of the terrain surface.
-    # These are declarative world-spec footprints, not arbitrary imported meshes.
+    # These are declarative world-spec landmark_footprints, not arbitrary imported meshes.
     for landmark in world_spec.get("landmarks", []):
-        var position_data: Array = landmark.get("position", [0.0, 0.0, 0.0])
-        var footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
-        if position_data.size() < 3 or footprint.size() < 3:
-            push_warning("Skipping malformed navigation landmark footprint")
+        var landmark_position: Array = landmark.get("position", [0.0, 0.0, 0.0])
+        var landmark_footprint: Array = landmark.get("landmark_footprint", [8.0, 8.0, 8.0])
+        if landmark_position.size() < 3 or landmark_footprint.size() < 3:
+            push_warning("Skipping malformed navigation landmark landmark_footprint")
             continue
-        var half_x := maxf(0.5, float(footprint[0]) * 0.5)
-        var half_z := maxf(0.5, float(footprint[2]) * 0.5)
-        var vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var outline := PackedVector3Array([
+        var half_x := maxf(0.5, float(landmark_footprint[0]) * 0.5)
+        var half_z := maxf(0.5, float(landmark_footprint[2]) * 0.5)
+        var landmark_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
+        var landmark_outline := PackedVector3Array([
             Vector3(-half_x, 0.0, -half_z), Vector3(-half_x, 0.0, half_z),
             Vector3(half_x, 0.0, half_z), Vector3(half_x, 0.0, -half_z)
         ])
         source_geometry.add_projected_obstruction(
-            outline, float(position_data[1]) - vertical_clearance,
-            maxf(1.0, float(footprint[1])) + vertical_clearance * 2.0, true
+            landmark_outline, float(landmark_position[1]) - landmark_vertical_clearance,
+            maxf(1.0, float(landmark_footprint[1])) + landmark_vertical_clearance * 2.0, true
         )
     for prop in world_spec.get("props", []):
-        var position_data: Array = prop.get("position", [0.0, 0.0, 0.0])
-        if position_data.size() < 3:
+        var prop_position: Array = prop.get("position", [0.0, 0.0, 0.0])
+        if prop_position.size() < 3:
             push_warning("Skipping malformed navigation prop position")
             continue
         var half_extent := maxf(0.5, float(prop.get("scale", 1.0)) * 0.5)
-        var vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var outline := PackedVector3Array([
+        var prop_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
+        var prop_outline := PackedVector3Array([
             Vector3(-half_extent, 0.0, -half_extent), Vector3(-half_extent, 0.0, half_extent),
             Vector3(half_extent, 0.0, half_extent), Vector3(half_extent, 0.0, -half_extent)
         ])
         source_geometry.add_projected_obstruction(
-            outline, float(position_data[1]) - vertical_clearance,
-            maxf(1.0, float(prop.get("scale", 1.0))) + vertical_clearance * 2.0, true
+            prop_outline, float(prop_position[1]) - prop_vertical_clearance,
+            maxf(1.0, float(prop.get("scale", 1.0))) + prop_vertical_clearance * 2.0, true
         )
     navigation_bake_complete = false
     NavigationServer3D.bake_from_source_geometry_data_async(
