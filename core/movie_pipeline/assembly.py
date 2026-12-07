@@ -49,6 +49,7 @@ var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
 var navigation_bake_finished := false
+var runtime_ready := false
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -67,6 +68,7 @@ func _ready() -> void:
     _instance_actors_and_props()
     _create_audio()
     _create_hud()
+    runtime_ready = true
 
 func _read_json(path: String) -> Dictionary:
     if not FileAccess.file_exists(path):
@@ -978,10 +980,19 @@ func _run_checks() -> void:
         return
     var game := packed.instantiate()
     root.add_child(game)
-    await process_frame
+    # The assembled game's _ready() awaits the asynchronous navigation bake
+    # before creating gameplay nodes and the HUD. Wait for that lifecycle to
+    # finish instead of assuming one process frame is sufficient.
+    var startup_frames := 0
+    while not bool(game.get("runtime_ready")) and startup_frames < 1800:
+        await process_frame
+        startup_frames += 1
+    if not bool(game.get("runtime_ready")):
+        _fail("game runtime did not finish startup before the smoke-test timeout")
+        return
     var hud := game.get_node_or_null("GameHUD") as CanvasLayer
     if hud == null:
-        _fail("game HUD missing")
+        _fail("game runtime reported ready without creating GameHUD")
         return
     if game.find_children("Touch_*", "Button", true, false).is_empty():
         game.call("_create_touch_controls", hud)
