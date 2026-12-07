@@ -151,6 +151,11 @@ jobs:
             }
             Write-Host "[NEXORA-SMOKE] Health check passed."
 
+            if (Test-Path $setupLog) {
+              Write-Host "[NEXORA-SMOKE] Installer task-registration diagnostics:"
+              Get-Content $setupLog | Select-String -Pattern "schtasks|supervisor|Task Scheduler|NEXORA Local Agent" -Context 1, 1 | ForEach-Object { Write-Host $_ }
+            }
+
             Write-Host "[NEXORA-SMOKE] Inspecting scheduled supervisor task."
             $taskXml = & $taskScheduler /Query /TN "NEXORA Local Agent" /XML 2>&1
             $taskExitCode = $LASTEXITCODE
