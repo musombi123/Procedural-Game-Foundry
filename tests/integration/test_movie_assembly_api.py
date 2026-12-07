@@ -1,4 +1,5 @@
 import json
+import pytest
 import wave
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -146,3 +147,57 @@ def test_generated_actor_uses_navigation_agent_with_safe_fallback():
     assert "navigation_agent.get_next_path_position()" in source
     assert "No baked/registered navigation map" in source
     assert "func _navigate_toward(" in source
+
+
+def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
+    from core.movie_pipeline.assembly import _runtime_main
+
+    source = _runtime_main()
+    assert "_build_navigation()" in source
+    assert "NavigationRegion3D.new()" in source
+    assert "NavigationMeshSourceGeometryData3D.new()" in source
+    assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
+    assert "add_projected_obstruction" in source
+    assert "navigation_mesh.get_polygon_count() <= 0" in source
+    assert "PGF_NAVIGATION_BAKE_OK" in source
+
+
+def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
+    from core.movie_pipeline.assembly import _actor_script
+
+    source = _actor_script()
+    assert "patrol_waypoints: Array[Vector3]" in source
+    assert "patrol_waypoint_index" in source
+    assert "config.get(\"guard_zone\", {})" in source
+    assert "target.global_position.distance_to(guard_post) <= guard_radius" in source
+    assert "_navigate_toward(destination, delta)" in source
+
+
+def test_gameplay_compiler_accepts_valid_navigation_authoring(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "behaviour": "guard",
+            "patrol_waypoints": [[0, 0, 0], [4, 0, 4]],
+            "guard_zone": {"center": [2, 0, 2], "radius": 12},
+            "patrol_radius": 5,
+        }],
+    }
+    manifest = compile_gameplay(tmp_path, spec, {"effects": []})
+    assert manifest["actor_behaviour_count"] == 1
+    compiled = json.loads((tmp_path / "gameplay.json").read_text(encoding="utf-8"))
+    assert compiled["actor_behaviours"][0]["patrol_waypoints"][1] == [4, 0, 4]
+
+
+def test_gameplay_compiler_rejects_invalid_navigation_authoring(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "patrol_waypoints": [[0, float("nan"), 2]],
+            "guard_zone": {"center": [0, 0, 0], "radius": 12},
+        }],
+    }
+    with pytest.raises(ValueError, match="finite numbers"):
+        compile_gameplay(tmp_path, spec, {"effects": []})
