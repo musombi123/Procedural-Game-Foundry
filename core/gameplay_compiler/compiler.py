@@ -285,6 +285,8 @@ def compile_gameplay(output_dir: Path, spec: dict[str, Any], audio_manifest: dic
       "actor_behaviour_count":len(spec.get("actor_behaviours",[])),
       "interaction_count":len(spec.get("interactions",[])),
       "audio_binding_count":len(audio_events),
+      "patrol_waypoint_count":sum(len(item.get("patrol_waypoints",[])) for item in spec.get("actor_behaviours",[])),
+      "guard_zone_count":sum(1 for item in spec.get("actor_behaviours",[]) if item.get("guard_zone")),
       "available_audio_cues":[item["id"] for item in audio_manifest.get("effects",[])],
       "requires_creator_review":True,
       "runtime_integration":"Generated Godot scripts and data are ready for assembly; scene-node binding remains an explicit assembly step."}
