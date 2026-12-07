@@ -23,9 +23,15 @@ def _project(tmp_path, monkeypatch):
     store.save(pipeline)
     root = store.folder
     (root / "story.json").write_text(json.dumps({"title":"Creator story"}))
+    environment = root / "environment"
+    environment.mkdir(parents=True, exist_ok=True)
+    (environment / "world-spec.json").write_text(json.dumps({
+        "dimensions": [48, 48, 48],
+        "navigation": {"generate_walkable_surface": True}
+    }))
     actors = root / "actors-props" / "revision-0"
     actors.mkdir(parents=True)
-    (actors / "actors-props.manifest.json").write_text(json.dumps({"actors":[{"id":"guard-1"}],"props":[{"id":"key-1"}]}))
+    (actors / "actors-props.manifest.json").write_text(json.dumps({"actors":[{"id":"guard-1"},{"id":"guard-2"}],"props":[{"id":"key-1"}]}))
     audio = root / "audio" / "revision-0"
     audio.mkdir(parents=True)
     (audio / "audio-manifest.json").write_text(json.dumps({"effects":[{"id":"jump-sfx"}]}))
@@ -115,3 +121,50 @@ def test_rejects_objective_dependency_cycles(tmp_path, monkeypatch):
     response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
     assert response.status_code == 422
     assert "dependency cycle" in response.text.lower()
+
+
+def test_compiles_creator_patrol_waypoints_and_guard_zone(tmp_path, monkeypatch):
+    pid, root = _project(tmp_path, monkeypatch)
+    spec = _spec()
+    spec["actor_behaviours"][0]["patrol_waypoints"] = [
+        {"id": "west-gate", "position": [-14, 0, -8]},
+        {"id": "west-ridge", "position": [-14, 0, 8]},
+    ]
+    spec["actor_behaviours"].append({
+        "actor_id": "guard-2", "behaviour": "guard",
+        "guard_zone": {"center": [14, 0, 0], "radius": 9}
+    })
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["patrol_waypoint_count"] == 2
+    assert data["guard_zone_count"] == 1
+    compiled = json.loads((root / "gameplay" / "revision-0" / "gameplay.json").read_text())
+    assert compiled["actor_behaviours"][0]["patrol_waypoints"][1]["position"] == [-14, 0, 8]
+    assert compiled["actor_behaviours"][1]["guard_zone"]["radius"] == 9
+
+
+def test_rejects_invalid_patrol_route_and_guard_zone_shape(tmp_path, monkeypatch):
+    pid, _root = _project(tmp_path, monkeypatch)
+    spec = _spec()
+    spec["actor_behaviours"][0]["patrol_waypoints"] = [
+        {"id": "one-point", "position": [-10, 0, 0]}
+    ]
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 422
+    spec = _spec()
+    spec["actor_behaviours"][0]["guard_zone"] = {"center": [0, 0, 0], "radius": 8}
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 422
+
+
+def test_rejects_npc_routes_outside_approved_world_bounds(tmp_path, monkeypatch):
+    pid, _root = _project(tmp_path, monkeypatch)
+    spec = _spec()
+    spec["actor_behaviours"][0]["patrol_waypoints"] = [
+        {"id": "outside-west", "position": [-25, 0, 0]},
+        {"id": "inside-west", "position": [-12, 0, 6]},
+    ]
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 422
+    assert "outside the approved world dimensions" in response.text
