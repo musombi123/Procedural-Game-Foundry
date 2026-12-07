@@ -110,6 +110,7 @@ def test_complete_assembled_game_passes_static_release_gate(tmp_path):
         "gltf_asset_integrity",
         "gameplay_contract",
         "audio_contract",
+        "artifact_integrity",
     }
     assert report["artifact_count"] >= 15
     assert all(item["sha256"] for item in report["artifacts"])
