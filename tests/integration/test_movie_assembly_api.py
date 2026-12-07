@@ -146,3 +146,21 @@ def test_generated_actor_uses_navigation_agent_with_safe_fallback():
     assert "navigation_agent.get_next_path_position()" in source
     assert "No baked/registered navigation map" in source
     assert "func _navigate_toward(" in source
+
+
+
+def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
+    from core.movie_pipeline.assembly import _runtime_main
+
+    source = _runtime_main()
+    assert "_build_navigation()" in source
+    assert "NavigationRegion3D.new()" in source
+    assert "NavigationMeshSourceGeometryData3D.new()" in source
+    assert "bake_from_source_geometry_data_async" in source
+    assert "await _build_navigation()" in source
+    assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
+    assert "add_projected_obstruction" in source
+    assert 'landmark.get("footprint", [8.0, 8.0, 8.0])' in source
+    assert "navigation_mesh.get_polygon_count() <= 0" in source
+    assert "map_get_iteration_id(navigation_map)" in source
+    assert "var navigation_map: RID =" in source
