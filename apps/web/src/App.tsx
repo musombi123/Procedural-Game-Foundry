@@ -207,6 +207,8 @@ export default function App() {
     const projectId = selected;
     const snapshot = world;
     const serialized = JSON.stringify(snapshot);
+    const cacheKey = "nexora:world-recovery:" + projectId;
+    try { localStorage.setItem(cacheKey, JSON.stringify({ document: snapshot, updated_at: Date.now(), dirty: true })); } catch { /* local cache is best effort */ }
     setSaveStatus("Saving changes…");
     const timer = window.setTimeout(() => {
       void saveWorldSnapshot(projectId, snapshot).catch(() => {
