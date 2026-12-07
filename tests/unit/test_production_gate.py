@@ -102,7 +102,7 @@ def _project(root: Path) -> Path:
 def test_complete_assembled_game_passes_static_release_gate(tmp_path):
     report = validate_assembled_game(_project(tmp_path / "game"))
 
-    assert report["valid"] is True
+    assert report["valid"] is True, report
     assert report["status"] == "passed"
     assert {item["id"] for item in report["checks"]} == {
         "required_artifacts",
