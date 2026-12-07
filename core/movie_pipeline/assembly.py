@@ -279,14 +279,15 @@ func _build_navigation() -> void:
     # Register the completed mesh only after baking. Assigning an empty mesh to
     # a region before the async bake does not reliably publish the mutated data.
     var navigation_map: RID = get_world_3d().get_navigation_map()
+    NavigationServer3D.map_set_active(navigation_map, true)
     var navigation_region := NavigationRegion3D.new()
     navigation_region.name = "GeneratedNavigationRegion"
     navigation_region.navigation_mesh = navigation_mesh
     add_child(navigation_region)
     var navigation_region_rid: RID = navigation_region.get_rid()
-    NavigationServer3D.region_set_navigation_mesh(navigation_region_rid, navigation_mesh)
     NavigationServer3D.region_set_enabled(navigation_region_rid, true)
     NavigationServer3D.region_set_map(navigation_region_rid, navigation_map)
+    NavigationServer3D.region_set_navigation_mesh(navigation_region_rid, navigation_mesh)
     # Wait for both region registration and map synchronization. Async map
     # iterations can require more than one physics frame on headless runners.
     var navigation_sync_frames := 0
@@ -295,10 +296,13 @@ func _build_navigation() -> void:
         if NavigationServer3D.map_get_iteration_id(navigation_map) > 0 and not NavigationServer3D.map_get_regions(navigation_map).is_empty():
             break
         navigation_sync_frames += 1
+    # Allow the map's pathfinding iteration to consume the registered region.
+    await get_tree().physics_frame
+    await get_tree().physics_frame
     var registered_regions := NavigationServer3D.map_get_regions(navigation_map)
     var navigation_iteration := NavigationServer3D.map_get_iteration_id(navigation_map)
     print("PGF_NAV_MAP_SYNC regions=", registered_regions.size(),
-        " iteration=", navigation_iteration, " waited_frames=", navigation_sync_frames)
+        " iteration=", navigation_iteration, " waited_frames=", navigation_sync_frames + 2)
     if not navigation_map.is_valid() or navigation_iteration <= 0:
         push_error("Navigation bake failed: generated map did not synchronise")
         navigation_region.queue_free()
