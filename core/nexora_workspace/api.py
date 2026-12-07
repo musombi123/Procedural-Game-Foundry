@@ -719,32 +719,35 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
             engine_version = (version_result.stdout or version_result.stderr or "").strip()[:128] if version_result.returncode == 0 else "unknown"
         except (OSError, subprocess.SubprocessError):
             engine_version = "unknown"
-        manifest_path = write_release_manifest(
-            project_root=folder,
-            project_id=project_id,
-            job_id=job_id,
-            artifacts=output_records,
-            engine_version=engine_version,
-            asset_provenance=[
-                {
-                    "id": item.get("id"),
-                    "filename": item.get("filename"),
-                    "kind": item.get("kind"),
-                    "license": item.get("license"),
-                    "sha256": item.get("sha256"),
-                    "origin": item.get("origin"),
-                }
-                for item in _asset_rows(folder)
-            ],
-        )
-        output_records.append({
-            "id": f"{target}-release-manifest",
-            "filename": "release-manifest.json",
-            "path": manifest_path.relative_to(folder).as_posix(),
-            "content_type": "application/json",
-            "size_bytes": manifest_path.stat().st_size,
-            "sha256": sha256_file(manifest_path),
-        })
+        asset_provenance = [
+            {
+                "id": item.get("id"),
+                "filename": item.get("filename"),
+                "kind": item.get("kind"),
+                "license": item.get("license"),
+                "sha256": item.get("sha256"),
+                "origin": item.get("origin"),
+            }
+            for item in _asset_rows(folder)
+        ]
+        for platform_id in sorted({str(item["id"]) for item in output_records}):
+            platform_artifacts = [item for item in output_records if str(item["id"]) == platform_id]
+            manifest_path = write_release_manifest(
+                project_root=folder,
+                project_id=project_id,
+                job_id=job_id,
+                artifacts=platform_artifacts,
+                engine_version=engine_version,
+                asset_provenance=asset_provenance,
+            )
+            output_records.append({
+                "id": f"{platform_id}-release-manifest",
+                "filename": "release-manifest.json",
+                "path": manifest_path.relative_to(folder).as_posix(),
+                "content_type": "application/json",
+                "size_bytes": manifest_path.stat().st_size,
+                "sha256": sha256_file(manifest_path),
+            })
         _save_artifacts(folder, job_id, output_records)
         billing_note = ""
         if reservation_id and owner_id:
