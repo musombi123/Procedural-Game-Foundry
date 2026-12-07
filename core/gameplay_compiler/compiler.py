@@ -26,6 +26,21 @@ func configure(gameplay: Dictionary, audio_events: Dictionary = {}) -> void:
     for mission in definition.get("missions", []):
         for objective in mission.get("objectives", []):
             progress[objective.id] = 0
+func _objective_definition(objective_id: String) -> Dictionary:
+    for mission in definition.get("missions", []):
+        for objective in mission.get("objectives", []):
+            if str(objective.get("id", "")) == objective_id:
+                return objective
+    return {}
+func _objective_requirements_met(objective: Dictionary) -> bool:
+    for dependency in objective.get("requires", []):
+        var dependency_id := str(dependency)
+        var dependency_definition := _objective_definition(dependency_id)
+        if dependency_definition.is_empty():
+            return false
+        if int(progress.get(dependency_id, 0)) < int(dependency_definition.get("required_count", 1)):
+            return false
+    return true
 func emit_game_event(event_id: String) -> void:
     if _audio_events.has(event_id):
         audio_event.emit(String(_audio_events[event_id]))
@@ -38,7 +53,7 @@ func advance_objective(objective_id: String, amount: int = 1) -> void:
             if objective.id == objective_id:
                 found = objective
                 break
-    if found.is_empty():
+    if found.is_empty() or not _objective_requirements_met(found):
         return
     var required := int(found.get("required_count", 1))
     var current := mini(int(progress.get(objective_id, 0)) + maxi(amount, 0), required)
@@ -52,6 +67,9 @@ func _check_missions() -> void:
     for mission in definition.get("missions", []):
         var complete := true
         for objective in mission.get("objectives", []):
+            # Optional objectives never block mission completion.
+            if bool(objective.get("optional", false)):
+                continue
             if int(progress.get(objective.id, 0)) < int(objective.get("required_count", 1)):
                 complete = false
                 break
@@ -60,6 +78,8 @@ func _check_missions() -> void:
     var all_complete := true
     for mission in definition.get("missions", []):
         for objective in mission.get("objectives", []):
+            if bool(objective.get("optional", false)):
+                continue
             if int(progress.get(objective.id, 0)) < int(objective.get("required_count", 1)):
                 all_complete = false
     if all_complete and not definition.get("missions", []).is_empty():
@@ -144,6 +164,36 @@ func _physics_process(delta: float) -> void:
         if is_instance_valid(director):
             director.emit_game_event("player_jump")
     move_and_slide()
+    if Input.is_action_just_pressed("interact"):
+        _try_interact()
+    if Input.is_action_just_pressed("attack"):
+        _try_attack()
+    if Input.is_action_just_pressed("save_game") and is_instance_valid(director):
+        director.save_progress()
+func _camera_ray(mask: int, distance: float) -> Dictionary:
+    var camera := get_node_or_null("FollowCamera") as Camera3D
+    if camera == null:
+        return {}
+    var start := camera.global_position
+    var finish := start - camera.global_transform.basis.z * distance
+    var query := PhysicsRayQueryParameters3D.create(start, finish)
+    query.collision_mask = mask
+    query.collide_with_areas = true
+    return get_world_3d().direct_space_state.intersect_ray(query)
+func _try_interact() -> void:
+    var hit := _camera_ray(2, 5.0)
+    if hit.is_empty():
+        return
+    var target = hit.get("collider")
+    if target != null and target.has_method("pgf_interact"):
+        target.pgf_interact(self)
+func _try_attack() -> void:
+    var hit := _camera_ray(4, 3.0)
+    if hit.is_empty():
+        return
+    var target = hit.get("collider")
+    if target != null and target.has_method("take_damage"):
+        target.take_damage(25)
 func interact_with(target: Node) -> void:
     if target != null and target.has_method("pgf_interact"):
         target.pgf_interact(self)
