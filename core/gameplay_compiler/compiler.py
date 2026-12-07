@@ -52,9 +52,12 @@ func configure(gameplay: Dictionary, audio_events: Dictionary = {}) -> void:
 func set_player(player: Node3D) -> void:
     player_ref = player
 
-func emit_game_event(event_id: String) -> void:
+func _emit_audio_event(event_id: String) -> void:
     if _audio_events.has(event_id):
         audio_event.emit(String(_audio_events[event_id]))
+
+func emit_game_event(event_id: String) -> void:
+    _emit_audio_event(event_id)
     for condition in definition.get("failure_conditions", []):
         if typeof(condition) != TYPE_DICTIONARY:
             continue
@@ -235,7 +238,9 @@ func fail_mission(mission_id: String, reason: String = "Mission failed.") -> voi
         return
     failed_missions[mission_id] = reason
     mission_failed.emit(mission_id, reason)
-    emit_game_event("mission_failed")
+    # Emit the configured sound directly. Do not re-run failure-condition
+    # dispatch from inside a failure handler.
+    _emit_audio_event("mission_failed")
     if bool(definition.get("mission_failure_ends_game", false)):
         lose_game()
 
