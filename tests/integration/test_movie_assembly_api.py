@@ -116,3 +116,20 @@ def test_failed_assembly_preserves_previous_game_directory(tmp_path, monkeypatch
     assert marker.is_file()
     assert marker.read_text(encoding="utf-8") == "approved build must survive failed regeneration"
     assert not list(folder.glob(".game-staging-*"))
+
+
+def test_generated_actor_runtime_has_explicit_npc_state_machine():
+    """Keep NPC behaviour deterministic and avoid the previous sine-only patrol."""
+    from core.movie_pipeline.assembly import _actor_script
+
+    source = _actor_script()
+    for state in ("IDLE", "PATROL", "GUARD", "ALERT", "CHASE", "ATTACK", "RETURN", "DEAD"):
+        assert state in source
+    for capability in (
+        "func configure(", "func _physics_process(", "func _patrol(",
+        "func _return_to_post(", "func _attack_target(", "func take_damage(",
+        "func _defeat(", "lost_target_grace", "attack_cooldown",
+    ):
+        assert capability in source
+    assert "director.advance_objective" in source
+    assert "func _process(" not in source
