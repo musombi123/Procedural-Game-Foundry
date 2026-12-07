@@ -522,7 +522,6 @@ var health := 50
 var target: Node3D
 var director: Node
 var navigation_agent: NavigationAgent3D
-var _navigation_available := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
@@ -650,12 +649,12 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
     navigation_agent.target_position = destination
     if _navigation_map_ready():
         var next_position := navigation_agent.get_next_path_position()
-        if not navigation_agent.is_navigation_finished() and next_position.distance_to(global_position) > 0.1:
+        if navigation_agent.is_navigation_finished():
+            # The map is authoritative: do not bypass a missing/finished path with direct steering.
+            return
+        if next_position.distance_to(global_position) > 0.1:
             _move_toward(next_position, delta)
-            return
-        # A valid map with no route must not cause an actor to walk through walls.
-        if not navigation_agent.is_navigation_finished():
-            return
+        return
     # No baked/registered navigation map: retain the bounded legacy steering fallback.
     _move_toward(destination, delta)
 
@@ -677,7 +676,7 @@ func _patrol(delta: float) -> void:
     _move_toward(destination, delta)
 
 func _return_to_post(delta: float) -> void:
-    var current_world := spawn_origin + global_position
+    var current_world := global_position
     if current_world.distance_to(spawn_origin) > 0.35:
         _navigate_toward(spawn_origin, delta)
 
