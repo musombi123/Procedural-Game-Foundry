@@ -74,7 +74,7 @@ jobs:
             Sort-Object FullName -Descending |
             Select-Object -First 1
           if (-not $signtool) { throw "Windows SDK SignTool was not found." }
-          $files = Get-ChildItem "dist\\NEXORA.LocalAgent" -Recurse -File |
+          $files = Get-ChildItem "dist\NEXORA.LocalAgent" -Recurse -File |
             Where-Object { $_.Extension -in @(".exe", ".dll") }
           foreach ($file in $files) {
             & $signtool.FullName sign /sha1 $env:NEXORA_SIGNING_THUMBPRINT /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 $file.FullName
@@ -123,49 +123,88 @@ jobs:
             throw
           }
 
+          $ErrorActionPreference = "Stop"
           $agentRoot = Join-Path $env:LOCALAPPDATA "NEXORA"
           $installRoot = Join-Path $env:LOCALAPPDATA "Programs\NEXORA\Local Agent"
           $uninstaller = Join-Path $installRoot "unins000.exe"
-          $deadline = [DateTime]::UtcNow.AddSeconds(45)
-          $health = $null
-          while ([DateTime]::UtcNow -lt $deadline -and -not $health) {
-            try {
-              $health = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2
-            } catch {
-              Start-Sleep -Seconds 2
+          $taskScheduler = Join-Path $env:WINDIR "System32\schtasks.exe"
+
+          try {
+            Write-Host "[NEXORA-SMOKE] Waiting for local health endpoint."
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            $health = $null
+            $lastHealthError = $null
+            while ([DateTime]::UtcNow -lt $deadline -and -not $health) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2 -ErrorAction Stop
+              } catch {
+                $lastHealthError = $_
+                Start-Sleep -Seconds 2
+              }
             }
-          }
-          if (-not $health -or $health.status -ne "ready" -or $health.service -ne "NEXORA Local Compute Agent") {
-            throw "The installed NEXORA Local Agent did not become healthy on 127.0.0.1:8765."
-          }
+            if (-not $health -or $health.status -ne "ready" -or $health.service -ne "NEXORA Local Compute Agent") {
+              Write-Host "[NEXORA-SMOKE] Health response: $($health | ConvertTo-Json -Depth 5 -Compress)"
+              if ($lastHealthError) { Write-Host "[NEXORA-SMOKE] Last health error: $($lastHealthError | Out-String)" }
+              $agentLog = Join-Path $agentRoot "Agent\logs\local-agent.log"
+              if (Test-Path $agentLog) { Get-Content $agentLog -Tail 120 | Write-Host }
+              throw "The installed NEXORA Local Agent did not become healthy on 127.0.0.1:8765."
+            }
+            Write-Host "[NEXORA-SMOKE] Health check passed."
 
-          $taskXml = & "$env:WINDIR\\System32\\schtasks.exe" /Query /TN "NEXORA Local Agent" /XML
-          if ($LASTEXITCODE -ne 0) { throw "The installer did not register the NEXORA automatic sign-in task." }
-          $taskXmlText = $taskXml -join [Environment]::NewLine
-          if ($taskXmlText -notmatch "<Interval>PT1M</Interval>") {
-            Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
-            Write-Host $taskXmlText
-            throw "The NEXORA supervisor task is missing its one-minute crash-recovery interval."
-          }
-          if ($taskXmlText -notmatch '<Command>"?[^<]*NEXORA\.LocalAgent\.exe"?</Command>') {
-            Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
-            Write-Host $taskXmlText
-            throw "The NEXORA supervisor task does not point to the installed Local Agent executable."
-          }
+            if (Test-Path $setupLog) {
+              Write-Host "[NEXORA-SMOKE] Installer task-registration diagnostics:"
+              Get-Content $setupLog | Select-String -Pattern "schtasks|supervisor|Task Scheduler|NEXORA Local Agent" -Context 1, 1 | ForEach-Object { Write-Host $_ }
+            }
 
-          if (-not (Test-Path (Join-Path $agentRoot "Agent\logs"))) {
-            throw "The NEXORA Local Agent data/log directory was not created."
-          }
-          if (-not (Test-Path $uninstaller)) { throw "The NEXORA Local Agent uninstaller was not installed." }
+            Write-Host "[NEXORA-SMOKE] Inspecting scheduled supervisor task."
+            $taskXml = & $taskScheduler /Query /TN "NEXORA Local Agent" /XML 2>&1
+            $taskExitCode = $LASTEXITCODE
+            if ($taskExitCode -ne 0) {
+              Write-Host "[NEXORA-SMOKE] schtasks query output: $($taskXml -join [Environment]::NewLine)"
+              throw "The installer did not register the NEXORA automatic sign-in task (schtasks exit $taskExitCode)."
+            }
+            $taskXmlText = $taskXml -join [Environment]::NewLine
+            if ($taskXmlText -notmatch "<Interval>PT1M</Interval>") {
+              Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
+              Write-Host $taskXmlText
+              throw "The NEXORA supervisor task is missing its one-minute crash-recovery interval."
+            }
+            if ($taskXmlText -notmatch '<Command>"?[^<]*NEXORA\.LocalAgent\.exe"?</Command>') {
+              Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
+              Write-Host $taskXmlText
+              throw "The NEXORA supervisor task does not point to the installed Local Agent executable."
+            }
+            Write-Host "[NEXORA-SMOKE] Scheduled supervisor task passed."
 
-          & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-          if ($LASTEXITCODE -ne 0) { throw "NEXORA Local Agent uninstall failed." }
-          Start-Sleep -Seconds 2
+            if (-not (Test-Path (Join-Path $agentRoot "Agent\logs"))) {
+              throw "The NEXORA Local Agent data/log directory was not created."
+            }
+            if (-not (Test-Path $uninstaller)) { throw "The NEXORA Local Agent uninstaller was not installed." }
+            Write-Host "[NEXORA-SMOKE] Install paths and uninstaller verified."
 
-          & "$env:WINDIR\System32\schtasks.exe" /Query /TN "NEXORA Local Agent" 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
-          if (-not (Test-Path (Join-Path $agentRoot "Foundry"))) {
-            throw "Uninstall unexpectedly removed the user's Foundry project data."
+            Write-Host "[NEXORA-SMOKE] Running uninstaller."
+            & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+            $uninstallExitCode = $LASTEXITCODE
+            if ($uninstallExitCode -ne 0) { throw "NEXORA Local Agent uninstall failed (exit $uninstallExitCode)." }
+            Start-Sleep -Seconds 2
+
+            & $taskScheduler /Query /TN "NEXORA Local Agent" 2>$null
+            $remainingTaskExitCode = $LASTEXITCODE
+            if ($remainingTaskExitCode -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
+            # A nonzero schtasks exit is expected here: it proves uninstall removed the task.
+            # Clear the native-command status so this successful smoke test exits with code 0.
+            $global:LASTEXITCODE = 0
+            if (-not (Test-Path (Join-Path $agentRoot "Foundry"))) {
+              throw "Uninstall unexpectedly removed the user's Foundry project data."
+            }
+            Write-Host "[NEXORA-SMOKE] Uninstall removed the task and preserved Foundry data."
+            $global:LASTEXITCODE = 0
+          } catch {
+            Write-Host "[NEXORA-SMOKE] FAILED: $($_ | Out-String)"
+            Write-Host "[NEXORA-SMOKE] Script location: $($_.InvocationInfo.PositionMessage)"
+            $agentLog = Join-Path $agentRoot "Agent\logs\local-agent.log"
+            if (Test-Path $agentLog) { Write-Host "[NEXORA-SMOKE] Agent log:"; Get-Content $agentLog -Tail 120 | Write-Host }
+            throw
           }
 
 

@@ -98,3 +98,21 @@ def test_assembly_rejects_manifest_path_traversal(tmp_path, monkeypatch):
     response = client.post(f"/api/projects/{pid}/movie-pipeline/assembly/build")
     assert response.status_code == 500
     assert "assembly failed" in response.json()["detail"].lower()
+
+
+def test_failed_assembly_preserves_previous_game_directory(tmp_path, monkeypatch):
+    pid, folder, root = _fixture(tmp_path, monkeypatch)
+    previous_game = folder / "game"
+    previous_game.mkdir()
+    marker = previous_game / "previous-approved-build.txt"
+    marker.write_text("approved build must survive failed regeneration", encoding="utf-8")
+    manifest = root / "audio/revision-0/audio-manifest.json"
+    manifest.write_text(json.dumps({
+        "effects": [{"id": "bad", "file": "../../outside.wav"}],
+        "music": None
+    }), encoding="utf-8")
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/assembly/build")
+    assert response.status_code == 500
+    assert marker.is_file()
+    assert marker.read_text(encoding="utf-8") == "approved build must survive failed regeneration"
+    assert not list(folder.glob(".game-staging-*"))
