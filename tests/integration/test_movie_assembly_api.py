@@ -175,7 +175,8 @@ def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
     assert "patrol_waypoints: Array[Vector3]" in source
     assert "patrol_waypoint_index" in source
     assert "config.get(\"guard_zone\", {})" in source
-    assert "target.global_position.distance_to(guard_post) <= guard_radius" in source
+    assert "guard_offset.length() <= guard_radius" in source
+    assert "waypoint_offset.length() <= 0.6" in source
     assert "_navigate_toward(destination, delta)" in source
     assert "navigation_target.distance_to(destination) > 0.5" in source
     assert "_move_toward(next_position, delta, true)" in source
