@@ -208,5 +208,9 @@ def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
     assert 'if behaviour == "guard" and guard_zone_radius > 0.0:' in actor_source
     assert 'actor_config["patrol_waypoints"] = actor_descriptor.get(' in runtime_source
     assert 'actor_config["guard_zone"] = actor_descriptor.get(' in runtime_source
-    assert "NavigationSmokeNPC_A" in runtime_source
-    assert "NavigationSmokeNPC_B" in runtime_source
+
+    import inspect
+    from core.movie_pipeline.assembly import _assemble_movie_game_into
+    assembly_source = inspect.getsource(_assemble_movie_game_into)
+    assert "NavigationSmokeNPC_A" in assembly_source
+    assert "NavigationSmokeNPC_B" in assembly_source
