@@ -48,6 +48,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const selectedProject = useMemo(() => projects.find((project) => project.id === selected), [projects, selected]);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const activeObject = useMemo(() => world.objects.find((item) => item.id === selectedObject), [world.objects, selectedObject]);
 
   async function refresh(restoreLast = true) {
@@ -174,27 +176,42 @@ export default function App() {
       setStatus(error instanceof Error ? error.message : "Project creation failed");
     } finally { setBusy(false); }
   }
+  async function saveWorldSnapshot(projectId: string, snapshot: WorldDocument) {
+    const serialized = JSON.stringify(snapshot);
+    const cacheKey = "nexora:world-recovery:" + projectId;
+    try { localStorage.setItem(cacheKey, JSON.stringify({ document: snapshot, updated_at: Date.now(), dirty: true })); } catch { /* local cache is best effort */ }
+
+    const pendingSave = saveQueueRef.current.catch(() => undefined).then(async () => {
+      const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(projectId) + "/world", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: serialized
+      });
+      if (!response.ok) throw new Error("Local project save failed");
+      if (selectedRef.current === projectId && JSON.stringify(worldRef.current) === serialized) {
+        try { localStorage.setItem(cacheKey, JSON.stringify({ document: snapshot, updated_at: Date.now(), dirty: false })); } catch { /* local cache is best effort */ }
+        setSaveStatus("All changes saved");
+      }
+    });
+    saveQueueRef.current = pendingSave.then(() => undefined, () => undefined);
+    try {
+      await pendingSave;
+    } catch (error) {
+      if (selectedRef.current === projectId && JSON.stringify(worldRef.current) === serialized) {
+        setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
+      }
+      throw error;
+    }
+  }
+
   useEffect(() => {
     if (!selected || loadedProjectId !== selected) return;
-    const snapshot = JSON.stringify(world);
-    const cacheKey = "nexora:world-recovery:" + selected;
-    try { localStorage.setItem(cacheKey, JSON.stringify({ document: world, updated_at: Date.now(), dirty: true })); } catch { /* local cache is best effort */ }
+    const projectId = selected;
+    const snapshot = world;
+    const serialized = JSON.stringify(snapshot);
     setSaveStatus("Saving changes…");
     const timer = window.setTimeout(() => {
-      // Serialize writes per Studio instance. Without this queue, a slower older
-      // request can finish after a newer save and overwrite the latest scene.
-      saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
-        try {
-          const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(selected) + "/world", {
-            method: "PUT", headers: { "Content-Type": "application/json" }, body: snapshot
-          });
-          if (!response.ok) throw new Error("Local project save failed");
-          if (JSON.stringify(worldRef.current) === snapshot) {
-            try { localStorage.setItem(cacheKey, JSON.stringify({ document: world, updated_at: Date.now(), dirty: false })); } catch { /* local cache is best effort */ }
-            setSaveStatus("All changes saved");
-          }
-        } catch {
-          if (JSON.stringify(worldRef.current) === snapshot) setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
+      void saveWorldSnapshot(projectId, snapshot).catch(() => {
+        if (selectedRef.current === projectId && JSON.stringify(worldRef.current) === serialized) {
+          setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
         }
       });
     }, 900);
@@ -272,30 +289,24 @@ export default function App() {
   }
   async function saveWorld() {
     if (!selected) { setStatus("Create or select a project before saving this world"); return; }
+    const projectId = selected;
+    const snapshot = worldRef.current;
     setBusy(true);
     try {
-      const response = await localAgentFetch(API + "/api/projects/" + selected + "/world", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(world)
-      });
-      if (!response.ok) throw new Error((await response.json()).detail ?? "Save failed");
-      try { localStorage.setItem("nexora:world-recovery:" + selected, JSON.stringify({ document: world, updated_at: Date.now(), dirty: false })); } catch { /* local cache is best effort */ }
-      setSaveStatus("All changes saved");
-      setStatus("Scene saved · " + world.objects.length + " placed object(s)");
+      await saveWorldSnapshot(projectId, snapshot);
+      setStatus("Scene saved · " + snapshot.objects.length + " placed object(s)");
     } catch {
-      try { localStorage.setItem("nexora:world-recovery:" + selected, JSON.stringify({ document: world, updated_at: Date.now(), dirty: true })); } catch { /* recovery cache unavailable */ }
-      setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
       setStatus("Preview updated locally · Foundry API is required to persist this scene");
     } finally { setBusy(false); }
   }
   async function generateGame() {
     if (!selected) { setStatus("Create or select a project first"); return; }
+    const projectId = selected;
+    const snapshot = worldRef.current;
     setBusy(true);
     try {
-      const saveResponse = await localAgentFetch(API + "/api/projects/" + selected + "/world", {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(world)
-      });
-      if (!saveResponse.ok) throw new Error("Could not save the scene before generation");
-      const response = await localAgentFetch(API + "/api/projects/" + selected + "/generate", { method: "POST" });
+      await saveWorldSnapshot(projectId, snapshot);
+      const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(projectId) + "/generate", { method: "POST" });
       if (!response.ok) throw new Error("Generation request failed");
       const job = await response.json() as { id: string };
       setActiveJob(job);
