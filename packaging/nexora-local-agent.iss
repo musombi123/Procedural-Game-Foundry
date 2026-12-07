@@ -57,11 +57,12 @@ var
 begin
   AgentPath := ExpandConstant('{app}\{#MyAppExeName}');
 
-  { The Startup shortcut starts the agent as soon as the user signs in.
-    This one-minute task is a lightweight supervisor: if the agent has
-    crashed, it starts it again. The executable's named mutex exits
-    immediately when an instance is already running. /IT keeps this
-    user-scoped task inside the signed-in interactive session. }
+  { The per-user Startup shortcut remains the sign-in fallback and starts
+    the agent as soon as the user signs in. This one-minute task is a
+    lightweight supervisor: if the agent has crashed, it starts it again.
+    The executable's named mutex exits immediately when an instance is
+    already running. /IT keeps this user-scoped task inside the signed-in
+    interactive session. }
   { Keep the executable path quoted inside schtasks' /TR argument so
     profile and install directories containing spaces remain intact. }
   { schtasks parses /TR as a command string. Doubling the surrounding
