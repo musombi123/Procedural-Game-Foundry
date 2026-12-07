@@ -927,6 +927,13 @@ func _run_checks() -> void:
     if game.get_node_or_null("EnvironmentAsset") == null:
         _fail("environment GLB was not instantiated")
         return
+    var navigation_region := game.get_node_or_null("GeneratedNavigationRegion") as NavigationRegion3D
+    if navigation_region == null or navigation_region.navigation_mesh == null:
+        _fail("generated navigation region or navigation mesh missing")
+        return
+    if navigation_region.navigation_mesh.get_polygon_count() <= 0:
+        _fail("generated navigation mesh has no walkable polygons")
+        return
     if game.get_node_or_null("ActorsAndPropsAsset") == null:
         _fail("actors/props GLB was not instantiated")
         return
