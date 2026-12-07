@@ -65,12 +65,12 @@ begin
     interactive session. }
   { Keep the executable path quoted inside schtasks' /TR argument so
     profile and install directories containing spaces remain intact. }
-  { Quote the complete /TR value once. Windows passes the path, including
-    spaces, to schtasks as one argument; Task Scheduler stores it as the
-    executable command rather than as a shell command string. }
+  { schtasks parses /TR as a command line of its own. Escape an inner
+    quote pair around the executable while quoting the complete /TR value;
+    otherwise paths containing spaces are split into Command and Arguments. }
   Parameters :=
-    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR "' +
-    AgentPath + '" /RL LIMITED /IT /F';
+    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR "\"' +
+    AgentPath + '\""' + ' /RL LIMITED /IT /F';
 
   Log('Registering NEXORA Local Agent supervisor with schtasks: ' + Parameters);
 
