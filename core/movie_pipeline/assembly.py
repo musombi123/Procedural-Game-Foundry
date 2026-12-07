@@ -211,11 +211,11 @@ func _build_navigation() -> void:
             var d := a + segments + 1
             var e := d + 1
             # NavigationMeshSourceGeometryData3D.add_faces() requires
-            # clockwise triangle winding. Keep this separate from the terrain
-            # collision faces, which use their own surface-normal convention.
+            # clockwise faces as viewed from above. This winding also keeps
+            # the terrain normals facing upward, matching the collision mesh.
             terrain_navigation_faces.append_array(PackedVector3Array([
-                vertices[a], vertices[b], vertices[d],
-                vertices[b], vertices[e], vertices[d]
+                vertices[a], vertices[d], vertices[b],
+                vertices[b], vertices[d], vertices[e]
             ]))
     if terrain_navigation_faces.is_empty():
         push_error("Navigation bake aborted: approved terrain produced no triangles")
