@@ -306,73 +306,6 @@ func _create_floor_safety_collision() -> void:
     add_child(floor)
 
 
-func _build_navigation() -> void:
-    if terrain_navigation_faces.size() < 3:
-        push_error("Navigation bake skipped: generated terrain has no usable faces")
-        return
-    var navigation_mesh := NavigationMesh.new()
-    navigation_mesh.agent_radius = 0.45
-    navigation_mesh.agent_height = 1.8
-    navigation_mesh.agent_max_climb = 0.45
-    navigation_mesh.agent_max_slope = 45.0
-    navigation_mesh.cell_size = 0.25
-    navigation_mesh.cell_height = 0.1
-    navigation_mesh.filter_walkable_low_height_spans = true
-    var source_geometry := NavigationMeshSourceGeometryData3D.new()
-    source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
-    # Carve authored static landmarks and props out of the terrain surface.
-    # These are declarative world-spec footprints, not arbitrary imported meshes.
-    for landmark in world_spec.get("landmarks", []):
-        var landmark_position: Array = landmark.get("position", [0.0, 0.0, 0.0])
-        var landmark_footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
-        if landmark_position.size() < 3 or landmark_footprint.size() < 3:
-            push_warning("Skipping malformed navigation landmark footprint")
-            continue
-        var half_x := maxf(0.5, float(landmark_footprint[0]) * 0.5)
-        var half_z := maxf(0.5, float(landmark_footprint[2]) * 0.5)
-        var landmark_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var landmark_outline := PackedVector3Array([
-            Vector3(-half_x, 0.0, -half_z), Vector3(-half_x, 0.0, half_z),
-            Vector3(half_x, 0.0, half_z), Vector3(half_x, 0.0, -half_z)
-        ])
-        source_geometry.add_projected_obstruction(
-            landmark_outline, float(landmark_position[1]) - landmark_vertical_clearance,
-            maxf(1.0, float(landmark_footprint[1])) + landmark_vertical_clearance * 2.0, true
-        )
-    for prop in world_spec.get("props", []):
-        var prop_position: Array = prop.get("position", [0.0, 0.0, 0.0])
-        if prop_position.size() < 3:
-            push_warning("Skipping malformed navigation prop position")
-            continue
-        var half_extent := maxf(0.5, float(prop.get("scale", 1.0)) * 0.5)
-        var prop_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var prop_outline := PackedVector3Array([
-            Vector3(-half_extent, 0.0, -half_extent), Vector3(-half_extent, 0.0, half_extent),
-            Vector3(half_extent, 0.0, half_extent), Vector3(half_extent, 0.0, -half_extent)
-        ])
-        source_geometry.add_projected_obstruction(
-            prop_outline, float(prop_position[1]) - prop_vertical_clearance,
-            maxf(1.0, float(prop.get("scale", 1.0))) + prop_vertical_clearance * 2.0, true
-        )
-    navigation_bake_complete = false
-    NavigationServer3D.bake_from_source_geometry_data_async(
-        navigation_mesh, source_geometry, _on_navigation_bake_completed
-    )
-    while not navigation_bake_complete:
-        await get_tree().process_frame
-    if navigation_mesh.get_polygon_count() <= 0:
-        push_error("Navigation bake produced no walkable polygons; NPCs will retain legacy fallback")
-        return
-    var region := NavigationRegion3D.new()
-    region.name = "GeneratedNavigationRegion"
-    region.navigation_mesh = navigation_mesh
-    add_child(region)
-    navigation_bake_succeeded = true
-    print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count(),
-        " vertices=", navigation_mesh.get_vertices().size())
-
-func _on_navigation_bake_completed() -> void:
-    navigation_bake_complete = true
 
 func _create_director() -> void:
     director = Node.new()
@@ -723,10 +656,6 @@ var navigation_target_set := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
-var guard_post := Vector3.ZERO
-var guard_radius := 0.0
-var patrol_waypoints: Array[Vector3] = []
-var patrol_waypoint_index := 0
 var patrol_radius := 3.0
 var patrol_waypoints: Array[Vector3] = []
 var patrol_waypoint_index := 0
@@ -795,10 +724,10 @@ func _physics_process(delta: float) -> void:
     offset.y = 0.0
     var distance := offset.length()
     var can_detect := detection_range > 0.0 and distance <= detection_range
-    if behaviour == "guard" and guard_radius > 0.0:
-        var guard_offset := target.global_position - guard_post
+    if behaviour == "guard" and guard_zone_radius > 0.0:
+        var guard_offset := target.global_position - guard_zone_center
         guard_offset.y = 0.0
-        can_detect = can_detect and guard_offset.length() <= guard_radius
+        can_detect = can_detect and guard_offset.length() <= guard_zone_radius
 
     if behaviour == "idle":
         _set_state(State.IDLE)
@@ -826,10 +755,7 @@ func _physics_process(delta: float) -> void:
             _patrol(delta)
         "guard":
             _set_state(State.GUARD)
-            if not patrol_waypoints.is_empty():
-                _patrol(delta)
-            else:
-                _return_to_post(delta)
+            _guard_zone(delta)
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
