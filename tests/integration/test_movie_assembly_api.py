@@ -1,4 +1,5 @@
 import json
+import pytest
 import wave
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -10,6 +11,25 @@ from core.movie_pipeline.service import PipelineStore
 from core.gameplay_compiler.compiler import compile_gameplay
 
 client = TestClient(app)
+
+def _write_valid_glb(path: Path) -> None:
+    """Write a minimal, structurally valid GLB 2.0 fixture."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {
+        "asset": {"version": "2.0", "generator": "Nexora assembly test fixture"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "FixtureRoot"}],
+    }
+    payload = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    payload += b" " * ((4 - len(payload) % 4) % 4)
+    total_length = 12 + 8 + len(payload)
+    path.write_bytes(
+        struct.pack("<III", 0x46546C67, 2, total_length)
+        + struct.pack("<II", len(payload), 0x4E4F534A)
+        + payload
+    )
+
 
 def _fixture(tmp_path, monkeypatch, *, gameplay_approved=True):
     from core.project_engine.manager import ProjectManager
@@ -40,10 +60,10 @@ def _fixture(tmp_path, monkeypatch, *, gameplay_approved=True):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         return path
-    write("player/revision-0/player-avatar.glb")
-    write("environment/environment.glb")
+    _write_valid_glb(root / "player/revision-0/player-avatar.glb")
+    _write_valid_glb(root / "environment/environment.glb")
     write("environment/world-spec.json", json.dumps({"dimensions":[48,48,48],"terrain":{"segments":8,"amplitude":1,"frequency":0.03},"landmarks":[],"props":[]}).encode())
-    write("actors-props/revision-0/actors-props.glb")
+    _write_valid_glb(root / "actors-props/revision-0/actors-props.glb")
     actors_manifest = {"actors":[{"id":"guard-1","rig":"guard-1_rig"}],"props":[{"id":"key-1"}]}
     write("actors-props/revision-0/actors-props.manifest.json", json.dumps(actors_manifest).encode())
     actors_spec = {"actors":[{"id":"guard-1","position":[2,0,0],"scale":1}],"props":[{"id":"key-1","position":[1,0,0],"scale":1}]}

@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import zipfile
 from pathlib import Path
 from uuid import uuid4
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from core.movie_pipeline.models import StageId, StageState
 from core.movie_pipeline.service import PipelineStore
+from core.validation.production import validate_assembled_game
 
 APPROVED_INPUTS = (
     StageId.ANALYSIS, StageId.PLAYER, StageId.ENVIRONMENT,
@@ -145,6 +148,7 @@ func _create_terrain_collision() -> void:
             var d := a + segments + 1
             var e := d + 1
             faces.append_array(PackedVector3Array([vertices[a], vertices[d], vertices[b], vertices[b], vertices[d], vertices[e]]))
+    terrain_navigation_faces = faces
     var body := StaticBody3D.new()
     body.name = "GeneratedTerrainCollision"
     var collision := CollisionShape3D.new()
@@ -300,6 +304,75 @@ func _create_floor_safety_collision() -> void:
     floor.add_child(shape)
     add_child(floor)
 
+
+func _build_navigation() -> void:
+    if terrain_navigation_faces.size() < 3:
+        push_error("Navigation bake skipped: generated terrain has no usable faces")
+        return
+    var navigation_mesh := NavigationMesh.new()
+    navigation_mesh.agent_radius = 0.45
+    navigation_mesh.agent_height = 1.8
+    navigation_mesh.agent_max_climb = 0.45
+    navigation_mesh.agent_max_slope = 45.0
+    navigation_mesh.cell_size = 0.25
+    navigation_mesh.cell_height = 0.1
+    navigation_mesh.filter_walkable_low_height_spans = true
+    var source_geometry := NavigationMeshSourceGeometryData3D.new()
+    source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
+    # Carve authored static landmarks and props out of the terrain surface.
+    # These are declarative world-spec footprints, not arbitrary imported meshes.
+    for landmark in world_spec.get("landmarks", []):
+        var landmark_position: Array = landmark.get("position", [0.0, 0.0, 0.0])
+        var landmark_footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
+        if landmark_position.size() < 3 or landmark_footprint.size() < 3:
+            push_warning("Skipping malformed navigation landmark footprint")
+            continue
+        var half_x := maxf(0.5, float(landmark_footprint[0]) * 0.5)
+        var half_z := maxf(0.5, float(landmark_footprint[2]) * 0.5)
+        var landmark_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
+        var landmark_outline := PackedVector3Array([
+            Vector3(-half_x, 0.0, -half_z), Vector3(-half_x, 0.0, half_z),
+            Vector3(half_x, 0.0, half_z), Vector3(half_x, 0.0, -half_z)
+        ])
+        source_geometry.add_projected_obstruction(
+            landmark_outline, float(landmark_position[1]) - landmark_vertical_clearance,
+            maxf(1.0, float(landmark_footprint[1])) + landmark_vertical_clearance * 2.0, true
+        )
+    for prop in world_spec.get("props", []):
+        var prop_position: Array = prop.get("position", [0.0, 0.0, 0.0])
+        if prop_position.size() < 3:
+            push_warning("Skipping malformed navigation prop position")
+            continue
+        var half_extent := maxf(0.5, float(prop.get("scale", 1.0)) * 0.5)
+        var prop_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
+        var prop_outline := PackedVector3Array([
+            Vector3(-half_extent, 0.0, -half_extent), Vector3(-half_extent, 0.0, half_extent),
+            Vector3(half_extent, 0.0, half_extent), Vector3(half_extent, 0.0, -half_extent)
+        ])
+        source_geometry.add_projected_obstruction(
+            prop_outline, float(prop_position[1]) - prop_vertical_clearance,
+            maxf(1.0, float(prop.get("scale", 1.0))) + prop_vertical_clearance * 2.0, true
+        )
+    navigation_bake_complete = false
+    NavigationServer3D.bake_from_source_geometry_data_async(
+        navigation_mesh, source_geometry, _on_navigation_bake_completed
+    )
+    while not navigation_bake_complete:
+        await get_tree().process_frame
+    if navigation_mesh.get_polygon_count() <= 0:
+        push_error("Navigation bake produced no walkable polygons; NPCs will retain legacy fallback")
+        return
+    var region := NavigationRegion3D.new()
+    region.name = "GeneratedNavigationRegion"
+    region.navigation_mesh = navigation_mesh
+    add_child(region)
+    navigation_bake_succeeded = true
+    print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count(),
+        " vertices=", navigation_mesh.get_vertices().size())
+
+func _on_navigation_bake_completed() -> void:
+    navigation_bake_complete = true
+
 func _create_director() -> void:
     director = Node.new()
     director.name = "GameplayDirector"
@@ -339,6 +412,7 @@ func _create_player() -> void:
     camera.current = true
     camera.look_at(player.global_position + Vector3(0, 1.1, 0))
     player.set("director", director)
+    director.set_player(player)
 
 func _instance_actors_and_props() -> void:
     var packed := load("res://assets/actors-props.glb") as PackedScene
@@ -362,6 +436,7 @@ func _bind_actor_behaviours(visuals: Node) -> void:
             push_warning("Actor visual not found for behaviour: " + actor_id)
             continue
         var actor_config: Dictionary = config.duplicate(true)
+        actor_config["navigation_enabled"] = navigation_bake_succeeded
         for actor_descriptor in actor_spec.get("actors", []):
             if str(actor_descriptor.get("id", "")) == actor_id:
                 actor_config["origin"] = actor_descriptor.get("position", [0.0, 0.0, 0.0])
@@ -641,9 +716,16 @@ var health := 50
 var target: Node3D
 var director: Node
 var navigation_agent: NavigationAgent3D
+var navigation_enabled := true
+var navigation_target := Vector3.ZERO
+var navigation_target_set := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
+var guard_post := Vector3.ZERO
+var guard_radius := 0.0
+var patrol_waypoints: Array[Vector3] = []
+var patrol_waypoint_index := 0
 var patrol_radius := 3.0
 var patrol_waypoints: Array[Vector3] = []
 var patrol_waypoint_index := 0
@@ -665,6 +747,7 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     damage = maxi(0, int(config.get("damage", 10)))
     target = player
     director = gameplay_director
+    navigation_enabled = bool(config.get("navigation_enabled", true))
     navigation_agent = NavigationAgent3D.new()
     navigation_agent.name = "NavigationAgent"
     navigation_agent.path_desired_distance = 0.5
@@ -711,6 +794,10 @@ func _physics_process(delta: float) -> void:
     offset.y = 0.0
     var distance := offset.length()
     var can_detect := detection_range > 0.0 and distance <= detection_range
+    if behaviour == "guard" and guard_radius > 0.0:
+        var guard_offset := target.global_position - guard_post
+        guard_offset.y = 0.0
+        can_detect = can_detect and guard_offset.length() <= guard_radius
 
     if behaviour == "idle":
         _set_state(State.IDLE)
@@ -738,7 +825,10 @@ func _physics_process(delta: float) -> void:
             _patrol(delta)
         "guard":
             _set_state(State.GUARD)
-            _guard_zone(delta)
+            if not patrol_waypoints.is_empty():
+                _patrol(delta)
+            else:
+                _return_to_post(delta)
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
@@ -778,38 +868,49 @@ func _navigation_map_ready() -> bool:
 func _navigate_toward(destination: Vector3, delta: float) -> void:
     if move_speed <= 0.0:
         return
-    if not is_instance_valid(navigation_agent):
+    if not navigation_enabled or not is_instance_valid(navigation_agent):
         _move_toward(destination, delta)
         return
-    navigation_agent.target_position = destination
+    if not navigation_target_set or navigation_target.distance_to(destination) > 0.5:
+        navigation_agent.target_position = destination
+        navigation_target = destination
+        navigation_target_set = true
     if _navigation_map_ready():
         var next_position := navigation_agent.get_next_path_position()
         if navigation_agent.is_navigation_finished():
             # The map is authoritative: do not bypass a missing/finished path with direct steering.
             return
         if next_position.distance_to(global_position) > 0.1:
-            _move_toward(next_position, delta)
+            _move_toward(next_position, delta, true)
         return
     # No baked/registered navigation map: retain the bounded legacy steering fallback.
     _move_toward(destination, delta)
 
-func _move_toward(destination: Vector3, delta: float) -> void:
+func _move_toward(destination: Vector3, delta: float, follow_navigation_height: bool = false) -> void:
     if move_speed <= 0.0:
         return
     var current_world := global_position
     var direction := destination - current_world
     direction.y = 0.0
-    if direction.length_squared() < 0.01:
+    var horizontal_distance := direction.length()
+    if horizontal_distance < 0.01:
+        if follow_navigation_height:
+            global_position.y = move_toward(global_position.y, destination.y, move_speed * delta)
         return
-    direction = direction.normalized()
-    global_position += direction * move_speed * delta
+    var step_distance := minf(move_speed * delta, horizontal_distance)
+    var step_ratio := step_distance / maxf(horizontal_distance, 0.001)
+    direction /= horizontal_distance
+    global_position += direction * step_distance
+    if follow_navigation_height:
+        global_position.y = lerpf(current_world.y, destination.y, step_ratio)
     look_at(global_position + direction, Vector3.UP)
 
 func _patrol(delta: float) -> void:
     if not patrol_waypoints.is_empty():
-        patrol_waypoint_index = patrol_waypoint_index % patrol_waypoints.size()
-        var destination := patrol_waypoints[patrol_waypoint_index]
-        if global_position.distance_to(destination) <= 0.55:
+        var destination: Vector3 = patrol_waypoints[patrol_waypoint_index]
+        var waypoint_offset := global_position - destination
+        waypoint_offset.y = 0.0
+        if waypoint_offset.length() <= 0.6:
             patrol_waypoint_index = (patrol_waypoint_index + 1) % patrol_waypoints.size()
             destination = patrol_waypoints[patrol_waypoint_index]
         _navigate_toward(destination, delta)
@@ -893,7 +994,7 @@ func pgf_interact(_player: Node) -> void:
     if not str(definition.get("objective_id", "")).is_empty():
         director.advance_objective(str(definition.objective_id))
     if action == "activate":
-        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")))
+        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")), global_position)
     queue_free()
 '''
 
@@ -933,7 +1034,8 @@ def _assemble_movie_game_into(project_folder: Path, pipeline: Any, godot_executa
     actors_manifest = json.loads(actors_manifest_path.read_text(encoding="utf-8"))
     actors_spec = json.loads(actors_spec_path.read_text(encoding="utf-8"))
     gameplay_manifest = json.loads(gameplay_manifest_path.read_text(encoding="utf-8"))
-    destination.mkdir(parents=True, exist_ok=False)
+    # The caller supplies a private staging directory. The currently approved
+    # `game/` directory is never modified while this new build is being made.
     scripts = destination / "scripts"
     runtime = scripts / "runtime"
     assets = destination / "assets"
@@ -1214,6 +1316,19 @@ screen/immersive_mode=true
         "requires_creator_review": True,
     }
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    production_report = validate_assembled_game(destination)
+    manifest["production_validation"] = production_report
+    manifest["production_state"] = "Ready for Playtest" if production_report["valid"] else "Validation Failed"
+    (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if not production_report["valid"]:
+        failed_checks = [
+            check for check in production_report["checks"]
+            if check["status"] != "passed"
+        ]
+        raise RuntimeError(
+            "Static production validation failed: "
+            + json.dumps(failed_checks, ensure_ascii=False)[:4000]
+        )
     editor = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--editor", "--quit"],
                             capture_output=True, text=True, timeout=240)
     editor_output = editor.stdout + "\n" + editor.stderr
@@ -1229,40 +1344,99 @@ screen/immersive_mode=true
     if runtime_result.returncode != 0 or "SCRIPT ERROR:" in runtime_output or "Parse Error" in runtime_output:
         raise RuntimeError("Godot headless runtime smoke test failed:\n" + runtime_output[-5000:])
     manifest["validation"] = {"editor_import": "passed", "headless_runtime": "passed", "gameplay_e2e": "passed"}
+    manifest["production_state"] = "Ready for Playtest"
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
 
+# A project-scoped lock prevents two requests from racing while promoting builds.
+_ASSEMBLY_LOCKS_GUARD = Lock()
+_ASSEMBLY_LOCKS: dict[str, Lock] = {}
+
+
+def _assembly_lock(project_id: str) -> Lock:
+    with _ASSEMBLY_LOCKS_GUARD:
+        return _ASSEMBLY_LOCKS.setdefault(project_id, Lock())
+
 
 def assemble_movie_game(project_folder: Path, pipeline: Any, godot_executable: str) -> dict[str, Any]:
-    """Build and validate in a sibling staging directory, then atomically promote it.
+    """Build and validate into a sibling staging directory, then atomically promote it.
 
-    The last approved game directory is not touched until all imports and smoke
-    tests pass. A failed generation leaves the previous game byte-for-byte intact.
+    This protects the last known-good game from interrupted assembly, failed
+    imports, script parse errors, and failed gameplay smoke tests. Staging and
+    final paths share a filesystem so directory promotion uses atomic renames.
     """
-    root = project_folder.resolve()
-    staging = root / f".game-staging-{uuid4().hex}"
-    final = root / "game"
-    backup = root / f".game-backup-{uuid4().hex}"
-    try:
-        manifest = _assemble_movie_game_into(root, pipeline, godot_executable, staging)
-        if final.exists():
-            final.replace(backup)
+    project_root = Path(project_folder).resolve()
+    if not project_root.is_dir():
+        raise FileNotFoundError(f"Project directory does not exist: {project_root}")
+
+    final = project_root / "game"
+    if final.is_symlink():
+        raise ValueError("Refusing to replace a symlink at the assembled game path")
+    if final.exists() and not final.is_dir():
+        raise ValueError("The assembled game path exists but is not a directory")
+
+    project_key = str(project_root)
+    staging = project_root / f".game-staging-{uuid4().hex}"
+    previous = project_root / f".game-previous-{uuid4().hex}"
+
+    with _assembly_lock(project_key):
+        previous_promoted = False
         try:
-            staging.replace(final)
+            manifest = _assemble_movie_game_into(
+                project_root, pipeline, godot_executable, staging
+            )
+
+            validation = manifest.get("validation", {})
+            required_checks = ("editor_import", "headless_runtime", "gameplay_e2e")
+            failed = [
+                name for name in required_checks
+                if validation.get(name) != "passed"
+            ]
+            if failed:
+                raise RuntimeError(
+                    "Refusing to promote an assembly that has not passed all "
+                    f"runtime checks: {', '.join(failed)}"
+                )
+
+            required_files = (
+                staging / "project.godot",
+                staging / "main.tscn",
+                staging / "assembly-manifest.json",
+            )
+            missing = [str(item.name) for item in required_files if not item.is_file() or item.stat().st_size == 0]
+            if missing:
+                raise RuntimeError(
+                    "Godot assembly reported success but required artifacts are missing or empty: "
+                    + ", ".join(missing)
+                )
+
+            # Move the previous release aside first; if promotion fails, restore it.
+            if final.exists():
+                os.replace(final, previous)
+                previous_promoted = True
+            try:
+                os.replace(staging, final)
+            except Exception:
+                if previous_promoted and previous.exists() and not final.exists():
+                    os.replace(previous, final)
+                    previous_promoted = False
+                raise
+
+            # Successful promotion makes the previous copy obsolete. Cleanup is
+            # best-effort: failure must not turn a valid new release into a failed build.
+            if previous_promoted:
+                shutil.rmtree(previous, ignore_errors=True)
+            return manifest
         except Exception:
-            if backup.exists() and not final.exists():
-                backup.replace(final)
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            # Covers failures between moving the previous build and replacing it.
+            if previous_promoted and previous.exists() and not final.exists():
+                os.replace(previous, final)
             raise
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        return manifest
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-        if backup.exists() and not final.exists():
-            backup.replace(final)
-        raise
+
+
 
 def register_assembly_routes(app, manager_provider):
     router = APIRouter()
@@ -1334,10 +1508,15 @@ def register_assembly_routes(app, manager_provider):
         if not (game / "project.godot").is_file():
             raise HTTPException(404, "Assembled Godot project is missing")
         archive = folder / "assembled-game.zip"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            for item in game.rglob("*"):
-                if item.is_file():
-                    bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
+        temporary_archive = folder / f".assembled-game-{uuid4().hex}.zip"
+        try:
+            with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                for item in game.rglob("*"):
+                    if item.is_file():
+                        bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
+            os.replace(temporary_archive, archive)
+        finally:
+            temporary_archive.unlink(missing_ok=True)
         from fastapi.responses import FileResponse
         return FileResponse(archive, media_type="application/zip", filename="nexora-foundry-game.zip")
 
