@@ -168,6 +168,7 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "NavigationSmokeNPC_B" in source
     assert "independent patrol targets" in source
     assert "PGF_NAVIGATION_BAKE_OK" in source
+    assert 'actor_config["navigation_enabled"] = navigation_bake_succeeded' in source
     assert "for config in gameplay.get(\"actor_behaviours\", [])" in source
     assert "rig.call(\"configure\", actor_config, player, director)" in source
 
@@ -183,6 +184,8 @@ def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
     assert "waypoint_offset.length() <= 0.6" in source
     assert '"guard":\n            _set_state(State.GUARD)\n            if not patrol_waypoints.is_empty():\n                _patrol(delta)' in source
     assert "_navigate_toward(destination, delta)" in source
+    assert "navigation_enabled := true" in source
+    assert "if not navigation_enabled or not is_instance_valid(navigation_agent)" in source
     assert "navigation_target.distance_to(destination) > 0.5" in source
     assert "_move_toward(next_position, delta, true)" in source
     assert "follow_navigation_height" in source
