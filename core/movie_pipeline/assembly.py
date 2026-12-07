@@ -548,7 +548,6 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     navigation_agent.path_desired_distance = 0.5
     navigation_agent.target_desired_distance = maxf(attack_range * 0.8, 0.8)
     navigation_agent.radius = 0.45
-    navigation_agent.avoidance_enabled = true
     add_child(navigation_agent)
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
@@ -573,7 +572,7 @@ func _physics_process(delta: float) -> void:
         _set_state(State.IDLE)
         return
 
-    var actor_world_position := spawn_origin + global_position
+    var actor_world_position := global_position
     var offset := target.global_position - actor_world_position
     offset.y = 0.0
     var distance := offset.length()
@@ -609,7 +608,7 @@ func _physics_process(delta: float) -> void:
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
-                if (spawn_origin + global_position).distance_to(spawn_origin) <= 0.35:
+                if global_position.distance_to(spawn_origin) <= 0.35:
                     # Remain in RETURN at the post until the player is detected again.
                     lost_target_timer = lost_target_grace
         _:
@@ -663,7 +662,7 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
 func _move_toward(destination: Vector3, delta: float) -> void:
     if move_speed <= 0.0:
         return
-    var current_world := spawn_origin + global_position
+    var current_world := global_position
     var direction := destination - current_world
     direction.y = 0.0
     if direction.length_squared() < 0.01:
