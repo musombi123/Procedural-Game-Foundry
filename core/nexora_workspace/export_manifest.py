@@ -25,6 +25,7 @@ def write_release_manifest(
     artifacts: list[dict[str, Any]],
     engine_version: str,
     asset_provenance: list[dict[str, Any]] | None = None,
+    platform: str | None = None,
 ) -> Path:
     """Write a platform manifest containing project-relative artifact hashes.
 
@@ -34,11 +35,14 @@ def write_release_manifest(
     """
     root = Path(project_root).resolve()
     entries: list[dict[str, Any]] = []
-    platforms = {str(item.get("id") or "") for item in artifacts}
-    if len(platforms) != 1 or not next(iter(platforms), ""):
-        raise ValueError("A release manifest must describe exactly one platform export.")
-
-    platform = next(iter(platforms))
+    artifact_platforms = {str(item.get("id") or "") for item in artifacts}
+    if platform is None:
+        if len(artifact_platforms) != 1 or not next(iter(artifact_platforms), ""):
+            raise ValueError("A release manifest must describe exactly one platform export.")
+        platform = next(iter(artifact_platforms))
+    platform = str(platform).strip()
+    if not platform:
+        raise ValueError("A release manifest must identify its export platform.")
     for item in artifacts:
         relative = Path(str(item.get("path") or ""))
         if relative.is_absolute() or not relative.parts or ".." in relative.parts:

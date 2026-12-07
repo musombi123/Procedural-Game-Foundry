@@ -31,6 +31,7 @@ from core.build_engine.godot_cli import executable as godot_executable
 from core.game_assembler.godot import assemble_godot_project
 from core.nexora_workspace.default_assets import infer_pack, install_pack
 from core.nexora_workspace.export_manifest import sha256_file, write_release_manifest
+from core.nexora_workspace.export_optimization import write_optimization_report
 from core.nexora_workspace.polyhaven_assets import auto_install_from_prompt
 from core.project_engine.models import ProjectCreate, SceneObject, WorldDocument
 from core.validation.validator import validate_project
@@ -732,6 +733,21 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
         ]
         for platform_id in sorted({str(item["id"]) for item in output_records}):
             platform_artifacts = [item for item in output_records if str(item["id"]) == platform_id]
+            optimization_path = write_optimization_report(
+                artifact_path=folder / str(platform_artifacts[0]["path"]),
+                project_root=folder,
+                platform=platform_id,
+            )
+            optimization_record = {
+                "id": f"{platform_id}-optimization-report",
+                "filename": "optimization-report.json",
+                "path": optimization_path.relative_to(folder).as_posix(),
+                "content_type": "application/json",
+                "size_bytes": optimization_path.stat().st_size,
+                "sha256": sha256_file(optimization_path),
+            }
+            platform_artifacts.append(optimization_record)
+            output_records.append(optimization_record)
             manifest_path = write_release_manifest(
                 project_root=folder,
                 project_id=project_id,
@@ -739,6 +755,7 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 artifacts=platform_artifacts,
                 engine_version=engine_version,
                 asset_provenance=asset_provenance,
+                platform=platform_id,
             )
             output_records.append({
                 "id": f"{platform_id}-release-manifest",

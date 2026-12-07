@@ -72,3 +72,28 @@ def test_release_manifest_rejects_traversal_and_symlink_escape(tmp_path):
             artifacts=[{"id": "web", "path": "linked-build.zip"}],
             engine_version="unknown",
         )
+
+
+def test_release_manifest_accepts_related_report_artifacts_for_explicit_platform(tmp_path):
+    game = tmp_path / "artifacts" / "web"
+    game.mkdir(parents=True)
+    bundle = game / "game.zip"
+    report = tmp_path / "export" / "web" / "optimization-report.json"
+    report.parent.mkdir(parents=True)
+    bundle.write_bytes(b"web-build")
+    report.write_text('{"status":"within-guidance"}', encoding="utf-8")
+
+    manifest_path = write_release_manifest(
+        project_root=tmp_path,
+        project_id="project-123",
+        job_id="job-456",
+        platform="web",
+        artifacts=[
+            {"id": "web", "path": "artifacts/web/game.zip"},
+            {"id": "web-optimization-report", "path": "export/web/optimization-report.json"},
+        ],
+        engine_version="4.6.1.stable",
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["platform"] == "web"
+    assert {item["filename"] for item in manifest["artifacts"]} == {"game.zip", "optimization-report.json"}
