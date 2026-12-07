@@ -38,7 +38,11 @@ def _fixture(tmp_path, monkeypatch, *, gameplay_approved=True):
     local_manager = ProjectManager(tmp_path / "projects")
     monkeypatch.setattr("services.api.main.manager", local_manager)
     monkeypatch.setattr(assembly.shutil, "which", lambda _name: "/usr/bin/godot")
-    monkeypatch.setattr(assembly.subprocess, "run", lambda *args, **kwargs: CompletedProcess(args[0], 0, "PGF_ASSEMBLY_SMOKE_OK", ""))
+    def _mock_godot_run(*args, **kwargs):
+        command = args[0]
+        output = "PGF_RUNTIME_READY_OK" if "--quit-after" in command else "PGF_ASSEMBLY_SMOKE_OK"
+        return CompletedProcess(command, 0, output, "")
+    monkeypatch.setattr(assembly.subprocess, "run", _mock_godot_run)
     project = client.post("/api/projects", json={"name":"Assembly Integration Test","seed":91}).json()
     pid = project["id"]
     client.post(f"/api/projects/{pid}/movie-pipeline", json={"rights":{
@@ -144,6 +148,26 @@ def test_assembly_download_rejects_symlinked_game_directory(tmp_path, monkeypatc
     download = client.get(f"/api/projects/{pid}/movie-pipeline/assembly/download")
     assert download.status_code == 409
     assert "safe local directory" in download.json()["detail"].lower()
+
+
+
+def test_assembly_rejects_runtime_that_never_reaches_ready_state(tmp_path, monkeypatch):
+    import core.movie_pipeline.assembly as assembly
+
+    pid, folder, _root = _fixture(tmp_path, monkeypatch)
+
+    def _runtime_without_ready_marker(*args, **kwargs):
+        command = args[0]
+        output = "PGF_ASSEMBLY_SMOKE_OK" if "assembly_smoke.gd" in command else ""
+        return CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(assembly.subprocess, "run", _runtime_without_ready_marker)
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/assembly/build")
+
+    assert response.status_code == 500
+    assert "runtime smoke test failed" in response.json()["detail"].lower()
+    assert not (folder / "game").exists()
+    assert not list(folder.glob(".game-staging-*"))
 
 
 def test_assembly_rejects_manifest_path_traversal(tmp_path, monkeypatch):
