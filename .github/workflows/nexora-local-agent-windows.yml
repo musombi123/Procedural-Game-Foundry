@@ -194,10 +194,60 @@ jobs:
             # A nonzero schtasks exit is expected here: it proves uninstall removed the task.
             # Clear the native-command status so this successful smoke test exits with code 0.
             $global:LASTEXITCODE = 0
-            if (-not (Test-Path (Join-Path $agentRoot "Foundry"))) {
-              throw "Uninstall unexpectedly removed the user's Foundry project data."
+            $foundryRoot = Join-Path $agentRoot "Foundry"
+            $preservationMarker = Join-Path $foundryRoot "installer-upgrade-preservation.txt"
+            New-Item -ItemType Directory -Path $foundryRoot -Force | Out-Null
+            $markerContent = "NEXORA customer data must survive installer upgrades and uninstall."
+            Set-Content -LiteralPath $preservationMarker -Value $markerContent -Encoding utf8
+
+            Write-Host "[NEXORA-SMOKE] Re-running installer to exercise an in-place upgrade."
+            $upgradeLog = Join-Path $env:RUNNER_TEMP "nexora-local-agent-upgrade.log"
+            $upgradeProcess = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$upgradeLog") -PassThru
+            if (-not $upgradeProcess.WaitForExit(90000)) {
+              if (Test-Path $upgradeLog) { Get-Content $upgradeLog -Tail 160 | Write-Host }
+              throw "NEXORA Local Agent in-place upgrade did not finish within 90 seconds."
             }
-            Write-Host "[NEXORA-SMOKE] Uninstall removed the task and preserved Foundry data."
+            $upgradeProcess.Refresh()
+            if ($upgradeProcess.ExitCode -ne 0) {
+              if (Test-Path $upgradeLog) { Get-Content $upgradeLog -Tail 160 | Write-Host }
+              throw "NEXORA Local Agent in-place upgrade failed (exit code $($upgradeProcess.ExitCode))."
+            }
+            if ((Get-Content -LiteralPath $preservationMarker -Raw).Trim() -ne $markerContent) {
+              throw "The in-place upgrade modified or removed existing customer Foundry data."
+            }
+            Write-Host "[NEXORA-SMOKE] In-place upgrade preserved customer data."
+
+            $upgradeHealth = $null
+            $upgradeDeadline = [DateTime]::UtcNow.AddSeconds(45)
+            while ([DateTime]::UtcNow -lt $upgradeDeadline -and -not $upgradeHealth) {
+              try {
+                $upgradeHealth = Invoke-RestMethod -Uri "http://127.0.0.1:8765/health" -TimeoutSec 2 -ErrorAction Stop
+              } catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+            if (-not $upgradeHealth -or $upgradeHealth.status -ne "ready") {
+              throw "The Local Agent did not recover to a healthy state after in-place upgrade."
+            }
+            Write-Host "[NEXORA-SMOKE] Upgraded Local Agent health check passed."
+
+            Write-Host "[NEXORA-SMOKE] Running uninstaller."
+            & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+            $uninstallExitCode = $LASTEXITCODE
+            if ($uninstallExitCode -ne 0) { throw "NEXORA Local Agent uninstall failed (exit $uninstallExitCode)." }
+            Start-Sleep -Seconds 2
+
+            & $taskScheduler /Query /TN "NEXORA Local Agent" 2>$null
+            $remainingTaskExitCode = $LASTEXITCODE
+            if ($remainingTaskExitCode -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
+            $global:LASTEXITCODE = 0
+            if (-not (Test-Path -LiteralPath $preservationMarker)) {
+              throw "Uninstall unexpectedly removed customer Foundry data."
+            }
+            if ((Get-Content -LiteralPath $preservationMarker -Raw).Trim() -ne $markerContent) {
+              throw "Uninstall modified existing customer Foundry data."
+            }
+            Write-Host "[NEXORA-SMOKE] Uninstall removed the task and preserved customer data byte-for-byte."
             $global:LASTEXITCODE = 0
           } catch {
             Write-Host "[NEXORA-SMOKE] FAILED: $($_ | Out-String)"
