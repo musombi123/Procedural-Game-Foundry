@@ -80,6 +80,8 @@ def test_assembly_copies_assets_wires_runtime_and_enters_review(tmp_path, monkey
     assert data["validation"]["editor_import"] == "passed"
     assert data["validation"]["gameplay_e2e"] == "passed"
     assert data["mission_count"] == 1 and data["objective_count"] == 1
+    assert data["navigation"]["enabled"] is False
+    assert data["navigation"]["validation"] == "disabled-by-world-spec"
     game = folder / "game"
     for path in ["project.godot","main.tscn","assets/player-avatar.glb","assets/environment.glb",
                  "assets/actors-props.glb","assets/audio/pickup.wav","scripts/ActorHitbox.gd",
