@@ -50,7 +50,12 @@ def test_windows_workflow_runs_real_install_health_task_and_uninstall_smoke_test
     assert "127.0.0.1:8765/health" in workflow
     assert "<Interval>PT1M</Interval>" in workflow
     assert "Uninstall left the NEXORA scheduled task registered." in workflow
-    assert "Uninstall unexpectedly removed the user's Foundry project data." in workflow
+    assert "installer-upgrade-preservation.txt" in workflow
+    assert "In-place upgrade preserved customer data." in workflow
+    assert "Upgraded Local Agent health check passed." in workflow
+    assert "Uninstall unexpectedly removed customer Foundry data." in workflow
+    assert "Uninstall modified existing customer Foundry data." in workflow
+    assert workflow.index("Re-running installer to exercise an in-place upgrade") < workflow.index("Running uninstaller.")
 
 
 def test_public_releases_require_authenticode_signing():
@@ -71,3 +76,12 @@ def test_user_setup_documentation_does_not_request_terminal_commands_or_pairing_
     assert "```powershell" not in section.lower()
     assert "git clone" not in section.lower()
     assert "github.com/musombi123/Procedural-Game-Foundry/releases/latest" in section
+
+
+
+def test_uninstaller_removes_only_application_files_not_customer_data():
+    installer = (ROOT / "packaging" / "nexora-local-agent.iss").read_text(encoding="utf-8")
+    uninstall_section = installer.split("[UninstallDelete]", 1)[1].split("[Code]", 1)[0]
+    assert 'Name: "{app}"' in uninstall_section
+    assert "LOCALAPPDATA}\\NEXORA\\Foundry" not in uninstall_section
+    assert "LOCALAPPDATA}\\NEXORA\\Agent" not in uninstall_section
