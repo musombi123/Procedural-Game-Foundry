@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+from threading import Lock
 import zipfile
 from pathlib import Path
 from uuid import uuid4
