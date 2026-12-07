@@ -158,7 +158,7 @@ def test_assembly_rejects_runtime_that_never_reaches_ready_state(tmp_path, monke
 
     def _runtime_without_ready_marker(*args, **kwargs):
         command = args[0]
-        output = "PGF_ASSEMBLY_SMOKE_OK" if "assembly_smoke.gd" in command else ""
+        output = "PGF_ASSEMBLY_SMOKE_OK" if any("assembly_smoke.gd" in str(part) for part in command) else ""
         return CompletedProcess(command, 0, output, "")
 
     monkeypatch.setattr(assembly.subprocess, "run", _runtime_without_ready_marker)
