@@ -49,6 +49,7 @@ var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
 var terrain_navigation_faces := PackedVector3Array()
+var navigation_bake_complete := false
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -61,7 +62,7 @@ func _ready() -> void:
     _create_terrain_collision()
     _create_environment_colliders()
     _create_floor_safety_collision()
-    _build_navigation()
+    await _build_navigation()
     _create_director()
     _create_player()
     _instance_actors_and_props()
@@ -215,12 +216,14 @@ func _build_navigation() -> void:
             continue
         var half_x := maxf(0.5, float(footprint[0]) * 0.5)
         var half_z := maxf(0.5, float(footprint[2]) * 0.5)
+        var vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
         var outline := PackedVector3Array([
             Vector3(-half_x, 0.0, -half_z), Vector3(-half_x, 0.0, half_z),
             Vector3(half_x, 0.0, half_z), Vector3(half_x, 0.0, -half_z)
         ])
         source_geometry.add_projected_obstruction(
-            outline, float(position_data[1]), maxf(1.0, float(footprint[1])), true
+            outline, float(position_data[1]) - vertical_clearance,
+            maxf(1.0, float(footprint[1])) + vertical_clearance * 2.0, true
         )
     for prop in world_spec.get("props", []):
         var position_data: Array = prop.get("position", [0.0, 0.0, 0.0])
@@ -228,14 +231,21 @@ func _build_navigation() -> void:
             push_warning("Skipping malformed navigation prop position")
             continue
         var half_extent := maxf(0.5, float(prop.get("scale", 1.0)) * 0.5)
+        var vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
         var outline := PackedVector3Array([
             Vector3(-half_extent, 0.0, -half_extent), Vector3(-half_extent, 0.0, half_extent),
             Vector3(half_extent, 0.0, half_extent), Vector3(half_extent, 0.0, -half_extent)
         ])
         source_geometry.add_projected_obstruction(
-            outline, float(position_data[1]), maxf(1.0, float(prop.get("scale", 1.0))), true
+            outline, float(position_data[1]) - vertical_clearance,
+            maxf(1.0, float(prop.get("scale", 1.0))) + vertical_clearance * 2.0, true
         )
-    NavigationServer3D.bake_from_source_geometry_data(navigation_mesh, source_geometry)
+    navigation_bake_complete = false
+    NavigationServer3D.bake_from_source_geometry_data_async(
+        navigation_mesh, source_geometry, _on_navigation_bake_completed
+    )
+    while not navigation_bake_complete:
+        await get_tree().process_frame
     if navigation_mesh.get_polygon_count() <= 0:
         push_error("Navigation bake produced no walkable polygons; NPCs will retain legacy fallback")
         return
@@ -245,6 +255,9 @@ func _build_navigation() -> void:
     add_child(region)
     print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count(),
         " vertices=", navigation_mesh.get_vertices().size())
+
+func _on_navigation_bake_completed() -> void:
+    navigation_bake_complete = true
 
 func _create_director() -> void:
     director = Node.new()
