@@ -733,7 +733,7 @@ func _physics_process(delta: float) -> void:
             _patrol(delta)
         "guard":
             _set_state(State.GUARD)
-            _return_to_post(delta)
+            _guard_zone(delta)
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
@@ -811,6 +811,22 @@ func _patrol(delta: float) -> void:
         return
     var phase := Time.get_ticks_msec() / 1800.0 + _patrol_phase
     var destination := spawn_origin + Vector3(cos(phase) * patrol_radius, 0.0, sin(phase) * patrol_radius)
+    _navigate_toward(destination, delta)
+
+func _guard_zone(delta: float) -> void:
+    if guard_zone_radius <= 0.0:
+        _return_to_post(delta)
+        return
+    var distance_to_center := global_position.distance_to(guard_zone_center)
+    if distance_to_center > guard_zone_radius * 0.9:
+        _navigate_toward(guard_zone_center, delta)
+        return
+    # A guard patrols inside, never beyond, the creator-authored zone radius.
+    var phase := Time.get_ticks_msec() / 2200.0 + _patrol_phase
+    var patrol_extent := guard_zone_radius * 0.65
+    var destination := guard_zone_center + Vector3(
+        cos(phase) * patrol_extent, 0.0, sin(phase) * patrol_extent
+    )
     _navigate_toward(destination, delta)
 
 func _return_to_post(delta: float) -> void:
