@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import zipfile
 from pathlib import Path
 from uuid import uuid4
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from core.movie_pipeline.models import StageId, StageState
 from core.movie_pipeline.service import PipelineStore
+from core.validation.production import validate_assembled_game
 
 APPROVED_INPUTS = (
     StageId.ANALYSIS, StageId.PLAYER, StageId.ENVIRONMENT,
@@ -226,6 +229,7 @@ func _create_player() -> void:
     camera.current = true
     camera.look_at(player.global_position + Vector3(0, 1.1, 0))
     player.set("director", director)
+    director.set_player(player)
 
 func _instance_actors_and_props() -> void:
     var packed := load("res://assets/actors-props.glb") as PackedScene
@@ -733,7 +737,7 @@ func pgf_interact(_player: Node) -> void:
     if not str(definition.get("objective_id", "")).is_empty():
         director.advance_objective(str(definition.objective_id))
     if action == "activate":
-        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")))
+        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")), global_position)
     queue_free()
 '''
 
@@ -773,7 +777,8 @@ def _assemble_movie_game_into(project_folder: Path, pipeline: Any, godot_executa
     actors_manifest = json.loads(actors_manifest_path.read_text(encoding="utf-8"))
     actors_spec = json.loads(actors_spec_path.read_text(encoding="utf-8"))
     gameplay_manifest = json.loads(gameplay_manifest_path.read_text(encoding="utf-8"))
-    destination.mkdir(parents=True, exist_ok=False)
+    # The caller supplies a private staging directory. The currently approved
+    # `game/` directory is never modified while this new build is being made.
     scripts = destination / "scripts"
     runtime = scripts / "runtime"
     assets = destination / "assets"
@@ -989,6 +994,19 @@ screen/immersive_mode=true
         "requires_creator_review": True,
     }
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    production_report = validate_assembled_game(destination)
+    manifest["production_validation"] = production_report
+    manifest["production_state"] = "Ready for Playtest" if production_report["valid"] else "Validation Failed"
+    (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if not production_report["valid"]:
+        failed_checks = [
+            check for check in production_report["checks"]
+            if check["status"] != "passed"
+        ]
+        raise RuntimeError(
+            "Static production validation failed: "
+            + json.dumps(failed_checks, ensure_ascii=False)[:4000]
+        )
     editor = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--editor", "--quit"],
                             capture_output=True, text=True, timeout=240)
     editor_output = editor.stdout + "\n" + editor.stderr
@@ -1004,40 +1022,99 @@ screen/immersive_mode=true
     if runtime_result.returncode != 0 or "SCRIPT ERROR:" in runtime_output or "Parse Error" in runtime_output:
         raise RuntimeError("Godot headless runtime smoke test failed:\n" + runtime_output[-5000:])
     manifest["validation"] = {"editor_import": "passed", "headless_runtime": "passed", "gameplay_e2e": "passed"}
+    manifest["production_state"] = "Ready for Playtest"
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
 
+# A project-scoped lock prevents two requests from racing while promoting builds.
+_ASSEMBLY_LOCKS_GUARD = Lock()
+_ASSEMBLY_LOCKS: dict[str, Lock] = {}
+
+
+def _assembly_lock(project_id: str) -> Lock:
+    with _ASSEMBLY_LOCKS_GUARD:
+        return _ASSEMBLY_LOCKS.setdefault(project_id, Lock())
+
 
 def assemble_movie_game(project_folder: Path, pipeline: Any, godot_executable: str) -> dict[str, Any]:
-    """Build and validate in a sibling staging directory, then atomically promote it.
+    """Build and validate into a sibling staging directory, then atomically promote it.
 
-    The last approved game directory is not touched until all imports and smoke
-    tests pass. A failed generation leaves the previous game byte-for-byte intact.
+    This protects the last known-good game from interrupted assembly, failed
+    imports, script parse errors, and failed gameplay smoke tests. Staging and
+    final paths share a filesystem so directory promotion uses atomic renames.
     """
-    root = project_folder.resolve()
-    staging = root / f".game-staging-{uuid4().hex}"
-    final = root / "game"
-    backup = root / f".game-backup-{uuid4().hex}"
-    try:
-        manifest = _assemble_movie_game_into(root, pipeline, godot_executable, staging)
-        if final.exists():
-            final.replace(backup)
+    project_root = Path(project_folder).resolve()
+    if not project_root.is_dir():
+        raise FileNotFoundError(f"Project directory does not exist: {project_root}")
+
+    final = project_root / "game"
+    if final.is_symlink():
+        raise ValueError("Refusing to replace a symlink at the assembled game path")
+    if final.exists() and not final.is_dir():
+        raise ValueError("The assembled game path exists but is not a directory")
+
+    project_key = str(project_root)
+    staging = project_root / f".game-staging-{uuid4().hex}"
+    previous = project_root / f".game-previous-{uuid4().hex}"
+
+    with _assembly_lock(project_key):
+        previous_promoted = False
         try:
-            staging.replace(final)
+            manifest = _assemble_movie_game_into(
+                project_root, pipeline, godot_executable, staging
+            )
+
+            validation = manifest.get("validation", {})
+            required_checks = ("editor_import", "headless_runtime", "gameplay_e2e")
+            failed = [
+                name for name in required_checks
+                if validation.get(name) != "passed"
+            ]
+            if failed:
+                raise RuntimeError(
+                    "Refusing to promote an assembly that has not passed all "
+                    f"runtime checks: {', '.join(failed)}"
+                )
+
+            required_files = (
+                staging / "project.godot",
+                staging / "main.tscn",
+                staging / "assembly-manifest.json",
+            )
+            missing = [str(item.name) for item in required_files if not item.is_file() or item.stat().st_size == 0]
+            if missing:
+                raise RuntimeError(
+                    "Godot assembly reported success but required artifacts are missing or empty: "
+                    + ", ".join(missing)
+                )
+
+            # Move the previous release aside first; if promotion fails, restore it.
+            if final.exists():
+                os.replace(final, previous)
+                previous_promoted = True
+            try:
+                os.replace(staging, final)
+            except Exception:
+                if previous_promoted and previous.exists() and not final.exists():
+                    os.replace(previous, final)
+                    previous_promoted = False
+                raise
+
+            # Successful promotion makes the previous copy obsolete. Cleanup is
+            # best-effort: failure must not turn a valid new release into a failed build.
+            if previous_promoted:
+                shutil.rmtree(previous, ignore_errors=True)
+            return manifest
         except Exception:
-            if backup.exists() and not final.exists():
-                backup.replace(final)
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            # Covers failures between moving the previous build and replacing it.
+            if previous_promoted and previous.exists() and not final.exists():
+                os.replace(previous, final)
             raise
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        return manifest
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-        if backup.exists() and not final.exists():
-            backup.replace(final)
-        raise
+
+
 
 def register_assembly_routes(app, manager_provider):
     router = APIRouter()
@@ -1109,10 +1186,15 @@ def register_assembly_routes(app, manager_provider):
         if not (game / "project.godot").is_file():
             raise HTTPException(404, "Assembled Godot project is missing")
         archive = folder / "assembled-game.zip"
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            for item in game.rglob("*"):
-                if item.is_file():
-                    bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
+        temporary_archive = folder / f".assembled-game-{uuid4().hex}.zip"
+        try:
+            with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                for item in game.rglob("*"):
+                    if item.is_file():
+                        bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
+            os.replace(temporary_archive, archive)
+        finally:
+            temporary_archive.unlink(missing_ok=True)
         from fastapi.responses import FileResponse
         return FileResponse(archive, media_type="application/zip", filename="nexora-foundry-game.zip")
 

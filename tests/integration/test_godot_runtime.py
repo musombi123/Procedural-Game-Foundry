@@ -82,6 +82,114 @@ def test_compiled_gameplay_scripts_parse_in_godot(tmp_path):
     assert "Parse Error" not in output, output
 
 
+def test_gameplay_director_supports_dependencies_rewards_and_checkpoint_respawn(tmp_path):
+    """Exercise real Godot mission gating, rewards, respawn, and persisted state."""
+    godot = shutil.which("godot") or shutil.which("godot4")
+    if not godot:
+        pytest.skip("Godot 4 editor binary is not installed")
+
+    from core.gameplay_compiler.compiler import RUNTIME_FILES
+
+    project = tmp_path / "director-runtime"
+    project.mkdir()
+    (project / "project.godot").write_text(
+        '[application]\nconfig/name="NEXORA Director Contract Test"\n',
+        encoding="utf-8",
+    )
+    (project / "GameplayDirector.gd").write_text(
+        RUNTIME_FILES["GameplayDirector.gd"], encoding="utf-8"
+    )
+    (project / "director_contract_test.gd").write_text(r'''extends SceneTree
+const DirectorScript = preload("res://GameplayDirector.gd")
+func _initialize() -> void:
+    call_deferred("_run_contract")
+func _fail(message: String) -> void:
+    push_error("NEXORA DIRECTOR CONTRACT FAILURE: " + message)
+    quit(1)
+func _run_contract() -> void:
+    var director = DirectorScript.new()
+    root.add_child(director)
+    var definition := {
+        "player": {"health": 100, "inventory_capacity": 20},
+        "missions": [{
+            "id": "mission-1",
+            "sequential": true,
+            "rewards": {"coins": 5, "score": 10},
+            "objectives": [
+                {"id": "first", "kind": "collect", "required_count": 1},
+                {"id": "second", "kind": "defeat", "required_count": 1, "dependencies": ["first"]},
+                {"id": "optional", "kind": "interact", "required_count": 1, "optional": true}
+            ]
+        }]
+    }
+    director.configure(definition, {})
+    director.advance_objective("second")
+    if int(director.progress.get("second", 0)) != 0:
+        _fail("objective dependencies or sequential gating were bypassed")
+        return
+    director.advance_objective("first")
+    director.advance_objective("second")
+    if not bool(director.completed_missions.get("mission-1", false)):
+        _fail("mission did not complete after mandatory objectives")
+        return
+    if int(director.inventory.get("coins", 0)) != 5 or int(director.score) != 10:
+        _fail("mission rewards were not applied exactly once")
+        return
+    if not bool(director.finished):
+        _fail("all mandatory objectives should finish the game without blocking on an optional objective")
+        return
+
+    var checkpoint_director = DirectorScript.new()
+    root.add_child(checkpoint_director)
+    checkpoint_director.configure({"player": {"health": 25}, "missions": []}, {})
+    var player := CharacterBody3D.new()
+    root.add_child(player)
+    checkpoint_director.set_player(player)
+    checkpoint_director.set_checkpoint("spawn", Vector3(8, 2, -4))
+    checkpoint_director.damage_player(40)
+    if int(checkpoint_director.health) != 25 or bool(checkpoint_director.finished):
+        _fail("player did not respawn with configured health at a checkpoint")
+        return
+    if player.global_position.distance_to(Vector3(8, 2, -4)) > 0.01:
+        _fail("player transform was not restored at the checkpoint")
+        return
+
+    var save_path := "user://nexora-director-contract-save.json"
+    if not checkpoint_director.save_progress(save_path):
+        _fail("save file could not be written")
+        return
+    checkpoint_director.health = 3
+    player.global_position = Vector3.ZERO
+    if not checkpoint_director.load_progress(save_path):
+        _fail("save file could not be loaded")
+        return
+    if int(checkpoint_director.health) != 25:
+        _fail("health was not restored from the save")
+        return
+    if player.global_position.distance_to(Vector3(8, 2, -4)) > 0.01:
+        _fail("player position was not restored from the save")
+        return
+
+    var no_checkpoint = DirectorScript.new()
+    root.add_child(no_checkpoint)
+    no_checkpoint.configure({"player": {"health": 10}, "missions": []}, {})
+    no_checkpoint.damage_player(10)
+    if not bool(no_checkpoint.finished):
+        _fail("death without an available checkpoint must enter the failure state")
+        return
+    print("NEXORA_DIRECTOR_CONTRACT_OK")
+    quit(0)
+''', encoding="utf-8")
+
+    result = subprocess.run(
+        [godot, "--headless", "--path", str(project), "--script", "res://director_contract_test.gd"],
+        capture_output=True, text=True, timeout=120,
+    )
+    output = result.stdout + "\n" + result.stderr
+    assert result.returncode == 0, output
+    assert "NEXORA_DIRECTOR_CONTRACT_OK" in output
+
+
 def _write_minimal_glb(path, node_names):
     import json
     import struct
