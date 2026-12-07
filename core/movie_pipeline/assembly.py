@@ -74,6 +74,7 @@ func _ready() -> void:
     _create_audio()
     _create_hud()
     runtime_ready = true
+    print("PGF_RUNTIME_READY_OK")
 
 func _read_json(path: String) -> Dictionary:
     if not FileAccess.file_exists(path):
@@ -1341,8 +1342,10 @@ screen/immersive_mode=true
     runtime_result = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--quit-after", "90"],
                                     capture_output=True, text=True, timeout=180)
     runtime_output = runtime_result.stdout + "\n" + runtime_result.stderr
-    if runtime_result.returncode != 0 or "SCRIPT ERROR:" in runtime_output or "Parse Error" in runtime_output:
-        raise RuntimeError("Godot headless runtime smoke test failed:\n" + runtime_output[-5000:])
+    if (runtime_result.returncode != 0 or "SCRIPT ERROR:" in runtime_output
+            or "Parse Error" in runtime_output or "ERROR:" in runtime_output
+            or "PGF_RUNTIME_READY_OK" not in runtime_output):
+        raise RuntimeError("Godot headless runtime smoke test failed or did not reach runtime readiness:\n" + runtime_output[-5000:])
     manifest["validation"] = {"editor_import": "passed", "headless_runtime": "passed", "gameplay_e2e": "passed"}
     manifest["production_state"] = "Ready for Playtest"
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
