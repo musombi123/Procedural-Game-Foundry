@@ -146,3 +146,31 @@ def test_generated_actor_uses_navigation_agent_with_safe_fallback():
     assert "navigation_agent.get_next_path_position()" in source
     assert "No baked/registered navigation map" in source
     assert "func _navigate_toward(" in source
+
+
+
+def test_generated_world_builds_navigation_region_from_approved_geometry():
+    from core.movie_pipeline.assembly import _runtime_main
+
+    source = _runtime_main()
+    assert "NavigationMeshSourceGeometryData3D.new()" in source
+    assert "navigation_source.add_faces(faces, Transform3D.IDENTITY)" in source
+    assert "navigation_source.add_projected_obstruction" in source
+    assert "NavigationServer3D.bake_from_source_geometry_data_async" in source
+    assert "NavigationRegion3D.new()" in source
+    assert "ResourceSaver.save(navigation_mesh, cache_path)" in source
+    assert "PGF_NAVIGATION_READY" in source
+    assert "WorldSafetyFloor" in source
+
+
+def test_generated_actor_supports_creator_routes_and_guard_zones():
+    from core.movie_pipeline.assembly import _actor_script
+
+    source = _actor_script()
+    assert "patrol_waypoints: Array[Vector3]" in source
+    assert "config.get(\"patrol_waypoints\", [])" in source
+    assert "config.get(\"guard_zone\", {})" in source
+    assert "guard_zone_radius" in source
+    assert "inside_guard_zone" in source
+    assert "NavigationServer3D.map_get_closest_point" in source
+    assert "navigation_agent.target_position = destination" in source
