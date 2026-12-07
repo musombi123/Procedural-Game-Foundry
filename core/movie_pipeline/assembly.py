@@ -601,7 +601,8 @@ func _physics_process(delta: float) -> void:
             if state == State.RETURN:
                 _return_to_post(delta)
                 if (spawn_origin + global_position).distance_to(spawn_origin) <= 0.35:
-                    _set_state(State.ALERT)
+                    # Remain in RETURN at the post until the player is detected again.
+                    lost_target_timer = lost_target_grace
         _:
             _set_state(State.IDLE)
 
