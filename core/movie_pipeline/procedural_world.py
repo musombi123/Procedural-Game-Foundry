@@ -14,7 +14,7 @@ def build_world_spec(story: dict[str, Any], *, seed: int | None = None) -> dict[
     landmarks = []
     for index, name in enumerate(_landmark_names(setting)):
         angle = (2 * math.pi * index) / max(1, len(_landmark_names(setting)))
-        radius = dimensions * (0.18 + 0.06 * (index % 3))
+        radius = max(dimensions * (0.18 + 0.06 * (index % 3)), 13.0)
         landmarks.append({"id": f"landmark-{index+1}", "name": name,
                           "position": [round(math.cos(angle)*radius, 2), 0,
                                        round(math.sin(angle)*radius, 2)],
