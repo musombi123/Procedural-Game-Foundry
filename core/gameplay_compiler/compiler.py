@@ -322,7 +322,7 @@ func load_progress(path: String = "user://savegame.json") -> bool:
             player_ref.velocity = Vector3.ZERO
     finished = bool(parsed.get("finished", false))
     return true
-''',,
+''',
 "PlayerController.gd": r'''extends CharacterBody3D
 class_name PGFPlayerController
 @export var move_speed: float = 5.0
