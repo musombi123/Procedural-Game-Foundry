@@ -207,12 +207,12 @@ func _build_navigation() -> void:
     var source_geometry := NavigationMeshSourceGeometryData3D.new()
     source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
     # Carve authored static landmarks and props out of the terrain surface.
-    # These are declarative world-spec landmark_footprints, not arbitrary imported meshes.
+    # These are declarative world-spec footprints, not arbitrary imported meshes.
     for landmark in world_spec.get("landmarks", []):
         var landmark_position: Array = landmark.get("position", [0.0, 0.0, 0.0])
-        var landmark_footprint: Array = landmark.get("landmark_footprint", [8.0, 8.0, 8.0])
+        var landmark_footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
         if landmark_position.size() < 3 or landmark_footprint.size() < 3:
-            push_warning("Skipping malformed navigation landmark landmark_footprint")
+            push_warning("Skipping malformed navigation landmark footprint")
             continue
         var half_x := maxf(0.5, float(landmark_footprint[0]) * 0.5)
         var half_z := maxf(0.5, float(landmark_footprint[2]) * 0.5)
