@@ -1027,6 +1027,13 @@ func _initialize() -> void:
 func _fail(message: String) -> void:
     push_error("PGF ASSEMBLY SMOKE FAILURE: " + message)
     quit(1)
+func _path_length_xz(path: PackedVector3Array) -> float:
+    var length := 0.0
+    for index in range(path.size() - 1):
+        var a := path[index]
+        var b := path[index + 1]
+        length += Vector2(b.x - a.x, b.z - a.z).length()
+    return length
 func _run_checks() -> void:
     var packed := load("res://main.tscn") as PackedScene
     if packed == null:
@@ -1034,7 +1041,7 @@ func _run_checks() -> void:
         return
     var game := packed.instantiate()
     root.add_child(game)
-    await process_frame
+    await game.ready
     var hud := game.get_node_or_null("GameHUD") as CanvasLayer
     if hud == null:
         _fail("game HUD missing")
@@ -1056,9 +1063,67 @@ func _run_checks() -> void:
     if game.get_node_or_null("EnvironmentAsset") == null:
         _fail("environment GLB was not instantiated")
         return
-    if game.get_node_or_null("ActorsAndPropsAsset") == null:
+    var actors_root := game.get_node_or_null("ActorsAndPropsAsset")
+    if actors_root == null:
         _fail("actors/props GLB was not instantiated")
         return
+
+    var navigation_data: Dictionary = game.get("world_spec").get("navigation", {})
+    if bool(navigation_data.get("generate_walkable_surface", false)):
+        var navigation_region := game.get_node_or_null("NavigationRegion") as NavigationRegion3D
+        if navigation_region == null or navigation_region.navigation_mesh == null:
+            _fail("approved world did not create a NavigationRegion3D")
+            return
+        if navigation_region.navigation_mesh.get_polygon_count() <= 0:
+            _fail("baked navigation mesh contains no polygons")
+            return
+        if not FileAccess.file_exists("res://navigation/world_navmesh.tres"):
+            _fail("baked navigation resource was not persisted for export")
+            return
+        var map: RID = navigation_region.get_navigation_map()
+        if not map.is_valid() or NavigationServer3D.map_get_iteration_id(map) <= 0:
+            _fail("navigation map did not synchronise")
+            return
+
+        var obstacle_start := NavigationServer3D.map_get_closest_point(map, Vector3(-12, 0, 0))
+        var obstacle_end := NavigationServer3D.map_get_closest_point(map, Vector3(12, 0, 0))
+        var obstacle_path := NavigationServer3D.map_get_path(map, obstacle_start, obstacle_end, false)
+        var direct_distance := Vector2(obstacle_end.x - obstacle_start.x, obstacle_end.z - obstacle_start.z).length()
+        if obstacle_path.size() < 3 or _path_length_xz(obstacle_path) <= direct_distance + 0.5:
+            _fail("navigation path did not route around the generated landmark obstacle")
+            return
+
+        var first_actor := actors_root.find_child("guard-1_rig", true, false)
+        var second_actor := actors_root.find_child("guard-2_rig", true, false)
+        if first_actor == null or second_actor == null:
+            _fail("two-NPC navigation fixture actors were not imported")
+            return
+        var first_agent := first_actor.get_node_or_null("NavigationAgent") as NavigationAgent3D
+        var second_agent := second_actor.get_node_or_null("NavigationAgent") as NavigationAgent3D
+        if first_agent == null or second_agent == null:
+            _fail("both NPCs must own NavigationAgent3D nodes")
+            return
+        if first_agent.get_navigation_map() != map or second_agent.get_navigation_map() != map:
+            _fail("NPC navigation agents are not registered on the shared world map")
+            return
+        if first_actor.get("patrol_waypoints").size() != 2:
+            _fail("creator-authored patrol waypoints were not bound to the patrol actor")
+            return
+        if not bool(second_actor.get("has_guard_zone")):
+            _fail("creator-authored guard zone was not bound to the guard actor")
+            return
+        first_agent.target_position = NavigationServer3D.map_get_closest_point(map, Vector3(-10, 0, 8))
+        second_agent.target_position = NavigationServer3D.map_get_closest_point(map, Vector3(10, 0, 8))
+        first_agent.get_next_path_position()
+        second_agent.get_next_path_position()
+        await physics_frame
+        var first_path := first_agent.get_current_navigation_path()
+        var second_path := second_agent.get_current_navigation_path()
+        if first_path.size() < 2 or second_path.size() < 2:
+            _fail("both NPCs must obtain independent paths on the same baked navigation map")
+            return
+        print("PGF_NAVIGATION_MULTI_NPC_OK first_path=", first_path.size(), " second_path=", second_path.size())
+
     var audio_players := game.find_children("SFX_*", "AudioStreamPlayer", true, false)
     if audio_players.is_empty():
         _fail("procedural audio cue player was not wired")
