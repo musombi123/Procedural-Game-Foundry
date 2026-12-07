@@ -191,10 +191,14 @@ jobs:
             & $taskScheduler /Query /TN "NEXORA Local Agent" 2>$null
             $remainingTaskExitCode = $LASTEXITCODE
             if ($remainingTaskExitCode -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
+            # A nonzero schtasks exit is expected here: it proves uninstall removed the task.
+            # Clear the native-command status so this successful smoke test exits with code 0.
+            $global:LASTEXITCODE = 0
             if (-not (Test-Path (Join-Path $agentRoot "Foundry"))) {
               throw "Uninstall unexpectedly removed the user's Foundry project data."
             }
             Write-Host "[NEXORA-SMOKE] Uninstall removed the task and preserved Foundry data."
+            $global:LASTEXITCODE = 0
           } catch {
             Write-Host "[NEXORA-SMOKE] FAILED: $($_ | Out-String)"
             Write-Host "[NEXORA-SMOKE] Script location: $($_.InvocationInfo.PositionMessage)"
