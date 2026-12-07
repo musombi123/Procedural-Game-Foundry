@@ -50,6 +50,7 @@ var player: CharacterBody3D
 var director: Node
 var terrain_navigation_faces := PackedVector3Array()
 var navigation_bake_complete := false
+var navigation_bake_succeeded := false
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -253,6 +254,7 @@ func _build_navigation() -> void:
     region.name = "GeneratedNavigationRegion"
     region.navigation_mesh = navigation_mesh
     add_child(region)
+    navigation_bake_succeeded = true
     print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count(),
         " vertices=", navigation_mesh.get_vertices().size())
 
@@ -321,6 +323,7 @@ func _bind_actor_behaviours(visuals: Node) -> void:
             push_warning("Actor visual not found for behaviour: " + actor_id)
             continue
         var actor_config: Dictionary = config.duplicate(true)
+        actor_config["navigation_enabled"] = navigation_bake_succeeded
         for actor_descriptor in actor_spec.get("actors", []):
             if str(actor_descriptor.get("id", "")) == actor_id:
                 actor_config["origin"] = actor_descriptor.get("position", [0.0, 0.0, 0.0])
@@ -594,6 +597,7 @@ var health := 50
 var target: Node3D
 var director: Node
 var navigation_agent: NavigationAgent3D
+var navigation_enabled := true
 var navigation_target := Vector3.ZERO
 var navigation_target_set := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
@@ -620,6 +624,7 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     damage = maxi(0, int(config.get("damage", 10)))
     target = player
     director = gameplay_director
+    navigation_enabled = bool(config.get("navigation_enabled", true))
     navigation_agent = NavigationAgent3D.new()
     navigation_agent.name = "NavigationAgent"
     navigation_agent.path_desired_distance = 0.5
@@ -738,7 +743,7 @@ func _navigation_map_ready() -> bool:
 func _navigate_toward(destination: Vector3, delta: float) -> void:
     if move_speed <= 0.0:
         return
-    if not is_instance_valid(navigation_agent):
+    if not navigation_enabled or not is_instance_valid(navigation_agent):
         _move_toward(destination, delta)
         return
     if not navigation_target_set or navigation_target.distance_to(destination) > 0.5:
