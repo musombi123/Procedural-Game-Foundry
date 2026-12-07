@@ -156,10 +156,14 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "_build_navigation()" in source
     assert "NavigationRegion3D.new()" in source
     assert "NavigationMeshSourceGeometryData3D.new()" in source
+    assert "bake_from_source_geometry_data_async" in source
+    assert "await _build_navigation()" in source
     assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
     assert "add_projected_obstruction" in source
     assert "navigation_mesh.get_polygon_count() <= 0" in source
     assert "PGF_NAVIGATION_BAKE_OK" in source
+    assert "for config in gameplay.get(\"actor_behaviours\", [])" in source
+    assert "rig.call(\"configure\", actor_config, player, director)" in source
 
 
 def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
