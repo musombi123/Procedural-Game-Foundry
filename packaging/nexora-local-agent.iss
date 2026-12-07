@@ -70,7 +70,7 @@ begin
     '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR ""' +
     AgentPath + '"" /RL LIMITED /IT /F';
 
-  if not Exec(ExpandConstant('{sys}\\schtasks.exe'), Parameters, '',
+  if not Exec(ExpandConstant('{sys}\schtasks.exe'), Parameters, '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     RaiseException('Could not launch Windows Task Scheduler to register the NEXORA Local Agent supervisor.');
 
@@ -79,7 +79,7 @@ begin
       IntToStr(ResultCode) + ').');
 
   Log('NEXORA Local Agent per-user supervisor task registered (every minute; single-instance mutex prevents duplicate workers).');
-  if not Exec(ExpandConstant('{sys}\\schtasks.exe'),
+  if not Exec(ExpandConstant('{sys}\schtasks.exe'),
     '/Run /TN "NEXORA Local Agent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Log('Could not immediately start the NEXORA Local Agent supervisor task; the Startup shortcut remains available.')
   else if ResultCode <> 0 then
