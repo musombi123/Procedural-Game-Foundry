@@ -181,6 +181,7 @@ def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
     assert "config.get(\"guard_zone\", {})" in source
     assert "guard_offset.length() <= guard_radius" in source
     assert "waypoint_offset.length() <= 0.6" in source
+    assert '"guard":\n            _set_state(State.GUARD)\n            if not patrol_waypoints.is_empty():\n                _patrol(delta)' in source
     assert "_navigate_toward(destination, delta)" in source
     assert "navigation_target.distance_to(destination) > 0.5" in source
     assert "_move_toward(next_position, delta, true)" in source
@@ -214,4 +215,18 @@ def test_gameplay_compiler_rejects_invalid_navigation_authoring(tmp_path):
         }],
     }
     with pytest.raises(ValueError, match="finite numbers"):
+        compile_gameplay(tmp_path, spec, {"effects": []})
+
+
+def test_gameplay_compiler_rejects_patrol_route_outside_guard_zone(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "behaviour": "guard",
+            "patrol_waypoints": [[8, 0, 0]],
+            "guard_zone": {"center": [0, 0, 0], "radius": 5},
+        }],
+    }
+    with pytest.raises(ValueError, match="lies outside its guard zone"):
         compile_gameplay(tmp_path, spec, {"effects": []})
