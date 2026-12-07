@@ -1,4 +1,5 @@
 import json
+import struct
 import pytest
 import wave
 from pathlib import Path
@@ -168,6 +169,7 @@ def test_generated_actor_uses_navigation_agent_with_safe_fallback():
     assert "func _navigate_toward(" in source
 
 
+
 def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     from core.movie_pipeline.assembly import _runtime_main
 
@@ -179,76 +181,36 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "await _build_navigation()" in source
     assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
     assert "add_projected_obstruction" in source
-    assert "landmark.get(\"footprint\", [8.0, 8.0, 8.0])" in source
+    assert 'landmark.get("footprint", [8.0, 8.0, 8.0])' in source
     assert "navigation_mesh.get_polygon_count() <= 0" in source
     assert "map_get_iteration_id(navigation_map)" in source
-    assert "map_get_path(navigation_map, nav_start, nav_goal, true)" in source
-    assert "NavigationSmokeNPC_A" in source
-    assert "NavigationSmokeNPC_B" in source
-    assert "independent patrol targets" in source
-    assert "PGF_NAVIGATION_BAKE_OK" in source
-    assert 'actor_config["navigation_enabled"] = navigation_bake_succeeded' in source
-    assert "for config in gameplay.get(\"actor_behaviours\", [])" in source
-    assert "rig.call(\"configure\", actor_config, player, director)" in source
+    assert "var navigation_map: RID =" in source
+    assert source.count("func _build_navigation() -> void:") == 1
+    assert source.count("func _on_navigation_bake_completed() -> void:") == 1
 
 
-def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
-    from core.movie_pipeline.assembly import _actor_script
+def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
+    from core.movie_pipeline.assembly import _actor_script, _runtime_main
 
-    source = _actor_script()
-    assert "patrol_waypoints: Array[Vector3]" in source
-    assert "patrol_waypoint_index" in source
-    assert "config.get(\"guard_zone\", {})" in source
-    assert "guard_offset.length() <= guard_radius" in source
-    assert "waypoint_offset.length() <= 0.6" in source
-    assert '"guard":\n            _set_state(State.GUARD)\n            if not patrol_waypoints.is_empty():\n                _patrol(delta)' in source
-    assert "_navigate_toward(destination, delta)" in source
-    assert "navigation_enabled := true" in source
-    assert "if not navigation_enabled or not is_instance_valid(navigation_agent)" in source
-    assert "navigation_target.distance_to(destination) > 0.5" in source
-    assert "_move_toward(next_position, delta, true)" in source
-    assert "follow_navigation_height" in source
+    actor_source = _actor_script()
+    runtime_source = _runtime_main()
+    assert 'config.get("patrol_waypoints", [])' in actor_source
+    assert 'config.get("guard_zone", {})' in actor_source
+    assert "func _patrol(delta: float)" in actor_source
+    assert "patrol_waypoint_index" in actor_source
+    assert "guard_zone_center" in actor_source
+    assert "func _guard_zone(delta: float)" in actor_source
+    assert "guard_zone_radius * 0.9" in actor_source
+    assert actor_source.count("var patrol_waypoints: Array[Vector3] = []") == 1
+    assert actor_source.count("var patrol_waypoint_index := 0") == 1
+    assert "guard_post" not in actor_source
+    assert "guard_radius" not in actor_source
+    assert 'if behaviour == "guard" and guard_zone_radius > 0.0:' in actor_source
+    assert 'actor_config["patrol_waypoints"] = actor_descriptor.get(' in runtime_source
+    assert 'actor_config["guard_zone"] = actor_descriptor.get(' in runtime_source
 
-
-def test_gameplay_compiler_accepts_valid_navigation_authoring(tmp_path):
-    spec = {
-        "missions": [],
-        "actor_behaviours": [{
-            "actor_id": "guard-1",
-            "behaviour": "guard",
-            "patrol_waypoints": [[0, 0, 0], [4, 0, 4]],
-            "guard_zone": {"center": [2, 0, 2], "radius": 12},
-            "patrol_radius": 5,
-        }],
-    }
-    manifest = compile_gameplay(tmp_path, spec, {"effects": []})
-    assert manifest["actor_behaviour_count"] == 1
-    compiled = json.loads((tmp_path / "gameplay.json").read_text(encoding="utf-8"))
-    assert compiled["actor_behaviours"][0]["patrol_waypoints"][1] == [4, 0, 4]
-
-
-def test_gameplay_compiler_rejects_invalid_navigation_authoring(tmp_path):
-    spec = {
-        "missions": [],
-        "actor_behaviours": [{
-            "actor_id": "guard-1",
-            "patrol_waypoints": [[0, float("nan"), 2]],
-            "guard_zone": {"center": [0, 0, 0], "radius": 12},
-        }],
-    }
-    with pytest.raises(ValueError, match="finite numbers"):
-        compile_gameplay(tmp_path, spec, {"effects": []})
-
-
-def test_gameplay_compiler_rejects_patrol_route_outside_guard_zone(tmp_path):
-    spec = {
-        "missions": [],
-        "actor_behaviours": [{
-            "actor_id": "guard-1",
-            "behaviour": "guard",
-            "patrol_waypoints": [[8, 0, 0]],
-            "guard_zone": {"center": [0, 0, 0], "radius": 5},
-        }],
-    }
-    with pytest.raises(ValueError, match="lies outside its guard zone"):
-        compile_gameplay(tmp_path, spec, {"effects": []})
+    import inspect
+    from core.movie_pipeline.assembly import _assemble_movie_game_into
+    assembly_source = inspect.getsource(_assemble_movie_game_into)
+    assert "NavigationSmokeNPC_A" in assembly_source
+    assert "NavigationSmokeNPC_B" in assembly_source

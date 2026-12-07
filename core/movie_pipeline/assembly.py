@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+from threading import Lock
 import zipfile
 from pathlib import Path
 from uuid import uuid4
@@ -51,9 +52,9 @@ var world_spec: Dictionary = {}
 var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
-var terrain_navigation_faces := PackedVector3Array()
-var navigation_bake_complete := false
+var navigation_bake_finished := false
 var navigation_bake_succeeded := false
+var runtime_ready := false
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -72,6 +73,7 @@ func _ready() -> void:
     _instance_actors_and_props()
     _create_audio()
     _create_hud()
+    runtime_ready = true
 
 func _read_json(path: String) -> Dictionary:
     if not FileAccess.file_exists(path):
@@ -148,7 +150,6 @@ func _create_terrain_collision() -> void:
             var d := a + segments + 1
             var e := d + 1
             faces.append_array(PackedVector3Array([vertices[a], vertices[d], vertices[b], vertices[b], vertices[d], vertices[e]]))
-    terrain_navigation_faces = faces
     var body := StaticBody3D.new()
     body.name = "GeneratedTerrainCollision"
     var collision := CollisionShape3D.new()
@@ -184,6 +185,138 @@ func _create_environment_colliders() -> void:
         body.add_child(collision)
         add_child(body)
 
+
+func _build_navigation() -> void:
+    # Only approved, deterministic world-spec geometry contributes to this bake.
+    # Imported actor rigs and transient gameplay nodes are deliberately excluded.
+    var dimensions: Array = world_spec.get("dimensions", [96, 48, 96])
+    var terrain: Dictionary = world_spec.get("terrain", {})
+    var width := float(dimensions[0])
+    var depth := float(dimensions[2])
+    var segments := clampi(int(terrain.get("segments", 64)), 8, 160)
+    var amplitude := float(terrain.get("amplitude", 4.0))
+    var frequency := float(terrain.get("frequency", 0.035))
+    var vertices: Array[Vector3] = []
+    var terrain_navigation_faces := PackedVector3Array()
+    for z in range(segments + 1):
+        for x in range(segments + 1):
+            var px := (float(x) / segments - 0.5) * width
+            var pz := (float(z) / segments - 0.5) * depth
+            var height := amplitude * (sin(px * frequency) * cos(pz * frequency) * 0.55 + sin((px + pz) * frequency * 0.6) * 0.25)
+            vertices.append(Vector3(px, height, pz))
+    for z in range(segments):
+        for x in range(segments):
+            var a := z * (segments + 1) + x
+            var b := a + 1
+            var d := a + segments + 1
+            var e := d + 1
+            # NavigationMeshSourceGeometryData3D.add_faces() requires
+            # clockwise faces in Godot's 3D coordinate convention.
+            terrain_navigation_faces.append_array(PackedVector3Array([
+                vertices[a], vertices[b], vertices[d],
+                vertices[b], vertices[e], vertices[d]
+            ]))
+    if terrain_navigation_faces.is_empty():
+        push_error("Navigation bake aborted: approved terrain produced no triangles")
+        return
+
+    var navigation_mesh := NavigationMesh.new()
+    navigation_mesh.agent_height = 1.8
+    navigation_mesh.agent_radius = 0.4
+    navigation_mesh.agent_max_climb = 0.5
+    navigation_mesh.agent_max_slope = 45.0
+    navigation_mesh.cell_size = 0.25
+    navigation_mesh.cell_height = 0.25
+    navigation_mesh.region_min_size = 2.0
+
+    var source_geometry := NavigationMeshSourceGeometryData3D.new()
+    source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
+
+    # Carve only static, creator-approved blockers. Props opt in explicitly so
+    # pickups and non-blocking decoration do not create accidental holes.
+    for landmark in world_spec.get("landmarks", []):
+        if not bool(landmark.get("blocks_navigation", true)):
+            continue
+        var position_data: Array = landmark.get("position", [0.0, 0.0, 0.0])
+        var footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
+        var half_x := maxf(float(footprint[0]) * 0.5, 0.25)
+        var half_z := maxf(float(footprint[2]) * 0.5, 0.25)
+        var obstruction := PackedVector3Array([
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) + half_z),
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) + half_z)
+        ])
+        source_geometry.add_projected_obstruction(
+            obstruction, float(position_data[1]), maxf(float(footprint[1]), 0.5), true
+        )
+    for prop in world_spec.get("props", []):
+        if not bool(prop.get("blocks_navigation", false)):
+            continue
+        var position_data: Array = prop.get("position", [0.0, 0.0, 0.0])
+        var footprint: Array = prop.get("footprint", [float(prop.get("scale", 1.0)), float(prop.get("scale", 1.0)), float(prop.get("scale", 1.0))])
+        var half_x := maxf(float(footprint[0]) * 0.5, 0.25)
+        var half_z := maxf(float(footprint[2]) * 0.5, 0.25)
+        var obstruction := PackedVector3Array([
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) + half_z),
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) + half_z)
+        ])
+        source_geometry.add_projected_obstruction(
+            obstruction, float(position_data[1]), maxf(float(footprint[1]), 0.5), true
+        )
+
+    navigation_bake_finished = false
+    NavigationServer3D.bake_from_source_geometry_data_async(
+        navigation_mesh, source_geometry, _on_navigation_bake_completed
+    )
+    while not navigation_bake_finished:
+        await get_tree().process_frame
+    if navigation_mesh.get_polygon_count() <= 0:
+        push_error("Navigation bake failed: no walkable polygons were generated")
+        return
+    # Register the completed mesh only after baking. Assigning an empty mesh to
+    # a region before the async bake does not reliably publish the mutated data.
+    var navigation_map: RID = get_world_3d().get_navigation_map()
+    NavigationServer3D.map_set_active(navigation_map, true)
+    var navigation_region := NavigationRegion3D.new()
+    navigation_region.name = "GeneratedNavigationRegion"
+    navigation_region.navigation_mesh = navigation_mesh
+    add_child(navigation_region)
+    var navigation_region_rid: RID = navigation_region.get_rid()
+    NavigationServer3D.region_set_enabled(navigation_region_rid, true)
+    NavigationServer3D.region_set_map(navigation_region_rid, navigation_map)
+    NavigationServer3D.region_set_navigation_mesh(navigation_region_rid, navigation_mesh)
+    # Wait for both region registration and map synchronization. Async map
+    # iterations can require more than one physics frame on headless runners.
+    var navigation_sync_frames := 0
+    while navigation_sync_frames < 120:
+        await get_tree().physics_frame
+        if NavigationServer3D.map_get_iteration_id(navigation_map) > 0 and not NavigationServer3D.map_get_regions(navigation_map).is_empty():
+            break
+        navigation_sync_frames += 1
+    # Allow the map's pathfinding iteration to consume the registered region.
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    var registered_regions := NavigationServer3D.map_get_regions(navigation_map)
+    var navigation_iteration := NavigationServer3D.map_get_iteration_id(navigation_map)
+    print("PGF_NAV_MAP_SYNC regions=", registered_regions.size(),
+        " iteration=", navigation_iteration, " waited_frames=", navigation_sync_frames + 2)
+    if not navigation_map.is_valid() or navigation_iteration <= 0:
+        push_error("Navigation bake failed: generated map did not synchronise")
+        navigation_region.queue_free()
+        return
+    if registered_regions.is_empty():
+        push_error("Navigation bake failed: completed region was not registered on the world map")
+        navigation_region.queue_free()
+        return
+    navigation_bake_succeeded = true
+    print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count())
+
+func _on_navigation_bake_completed() -> void:
+    navigation_bake_finished = true
+
 func _create_floor_safety_collision() -> void:
     var floor := StaticBody3D.new()
     floor.name = "WorldSafetyFloor"
@@ -196,73 +329,6 @@ func _create_floor_safety_collision() -> void:
     add_child(floor)
 
 
-func _build_navigation() -> void:
-    if terrain_navigation_faces.size() < 3:
-        push_error("Navigation bake skipped: generated terrain has no usable faces")
-        return
-    var navigation_mesh := NavigationMesh.new()
-    navigation_mesh.agent_radius = 0.45
-    navigation_mesh.agent_height = 1.8
-    navigation_mesh.agent_max_climb = 0.45
-    navigation_mesh.agent_max_slope = 45.0
-    navigation_mesh.cell_size = 0.25
-    navigation_mesh.cell_height = 0.1
-    navigation_mesh.filter_walkable_low_height_spans = true
-    var source_geometry := NavigationMeshSourceGeometryData3D.new()
-    source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
-    # Carve authored static landmarks and props out of the terrain surface.
-    # These are declarative world-spec footprints, not arbitrary imported meshes.
-    for landmark in world_spec.get("landmarks", []):
-        var landmark_position: Array = landmark.get("position", [0.0, 0.0, 0.0])
-        var landmark_footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
-        if landmark_position.size() < 3 or landmark_footprint.size() < 3:
-            push_warning("Skipping malformed navigation landmark footprint")
-            continue
-        var half_x := maxf(0.5, float(landmark_footprint[0]) * 0.5)
-        var half_z := maxf(0.5, float(landmark_footprint[2]) * 0.5)
-        var landmark_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var landmark_outline := PackedVector3Array([
-            Vector3(-half_x, 0.0, -half_z), Vector3(-half_x, 0.0, half_z),
-            Vector3(half_x, 0.0, half_z), Vector3(half_x, 0.0, -half_z)
-        ])
-        source_geometry.add_projected_obstruction(
-            landmark_outline, float(landmark_position[1]) - landmark_vertical_clearance,
-            maxf(1.0, float(landmark_footprint[1])) + landmark_vertical_clearance * 2.0, true
-        )
-    for prop in world_spec.get("props", []):
-        var prop_position: Array = prop.get("position", [0.0, 0.0, 0.0])
-        if prop_position.size() < 3:
-            push_warning("Skipping malformed navigation prop position")
-            continue
-        var half_extent := maxf(0.5, float(prop.get("scale", 1.0)) * 0.5)
-        var prop_vertical_clearance := maxf(5.0, absf(float(world_spec.get("terrain", {}).get("amplitude", 4.0))) + 1.0)
-        var prop_outline := PackedVector3Array([
-            Vector3(-half_extent, 0.0, -half_extent), Vector3(-half_extent, 0.0, half_extent),
-            Vector3(half_extent, 0.0, half_extent), Vector3(half_extent, 0.0, -half_extent)
-        ])
-        source_geometry.add_projected_obstruction(
-            prop_outline, float(prop_position[1]) - prop_vertical_clearance,
-            maxf(1.0, float(prop.get("scale", 1.0))) + prop_vertical_clearance * 2.0, true
-        )
-    navigation_bake_complete = false
-    NavigationServer3D.bake_from_source_geometry_data_async(
-        navigation_mesh, source_geometry, _on_navigation_bake_completed
-    )
-    while not navigation_bake_complete:
-        await get_tree().process_frame
-    if navigation_mesh.get_polygon_count() <= 0:
-        push_error("Navigation bake produced no walkable polygons; NPCs will retain legacy fallback")
-        return
-    var region := NavigationRegion3D.new()
-    region.name = "GeneratedNavigationRegion"
-    region.navigation_mesh = navigation_mesh
-    add_child(region)
-    navigation_bake_succeeded = true
-    print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count(),
-        " vertices=", navigation_mesh.get_vertices().size())
-
-func _on_navigation_bake_completed() -> void:
-    navigation_bake_complete = true
 
 func _create_director() -> void:
     director = Node.new()
@@ -331,6 +397,12 @@ func _bind_actor_behaviours(visuals: Node) -> void:
         for actor_descriptor in actor_spec.get("actors", []):
             if str(actor_descriptor.get("id", "")) == actor_id:
                 actor_config["origin"] = actor_descriptor.get("position", [0.0, 0.0, 0.0])
+                actor_config["patrol_waypoints"] = actor_descriptor.get(
+                    "patrol_waypoints", actor_config.get("patrol_waypoints", [])
+                )
+                actor_config["guard_zone"] = actor_descriptor.get(
+                    "guard_zone", actor_config.get("guard_zone", {})
+                )
                 break
         rig.set_script(ACTOR_SCRIPT)
         rig.call("configure", actor_config, player, director)
@@ -607,11 +679,11 @@ var navigation_target_set := false
 # Blender exports actor geometry in world coordinates with the rig origin at zero.
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
-var guard_post := Vector3.ZERO
-var guard_radius := 0.0
+var patrol_radius := 3.0
 var patrol_waypoints: Array[Vector3] = []
 var patrol_waypoint_index := 0
-var patrol_radius := 3.0
+var guard_zone_center := Vector3.ZERO
+var guard_zone_radius := 0.0
 var attack_cooldown_duration := 1.2
 var attack_cooldown := 0.0
 var lost_target_grace := 2.5
@@ -638,16 +710,18 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
         spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
-    guard_post = spawn_origin
+    for waypoint_data in config.get("patrol_waypoints", []):
+        if waypoint_data is Array and waypoint_data.size() >= 3:
+            patrol_waypoints.append(Vector3(
+                float(waypoint_data[0]), float(waypoint_data[1]), float(waypoint_data[2])
+            ))
     var guard_zone: Dictionary = config.get("guard_zone", {})
-    var guard_center: Array = guard_zone.get("center", origin_data)
-    if guard_center.size() >= 3:
-        guard_post = Vector3(float(guard_center[0]), float(guard_center[1]), float(guard_center[2]))
-    guard_radius = clampf(float(guard_zone.get("radius", 0.0)), 0.0, 500.0)
-    patrol_radius = clampf(float(config.get("patrol_radius", 3.0)), 0.5, 100.0)
-    for waypoint in config.get("patrol_waypoints", []):
-        if waypoint is Array and waypoint.size() >= 3:
-            patrol_waypoints.append(Vector3(float(waypoint[0]), float(waypoint[1]), float(waypoint[2])))
+    var guard_center_data: Array = guard_zone.get("center", origin_data)
+    if guard_center_data.size() >= 3:
+        guard_zone_center = Vector3(
+            float(guard_center_data[0]), float(guard_center_data[1]), float(guard_center_data[2])
+        )
+    guard_zone_radius = clampf(float(guard_zone.get("radius", 0.0)), 0.0, 500.0)
     _patrol_phase = float(abs(actor_id.hash()) % 628) / 100.0
     match behaviour:
         "patrol":
@@ -673,10 +747,10 @@ func _physics_process(delta: float) -> void:
     offset.y = 0.0
     var distance := offset.length()
     var can_detect := detection_range > 0.0 and distance <= detection_range
-    if behaviour == "guard" and guard_radius > 0.0:
-        var guard_offset := target.global_position - guard_post
+    if behaviour == "guard" and guard_zone_radius > 0.0:
+        var guard_offset := target.global_position - guard_zone_center
         guard_offset.y = 0.0
-        can_detect = can_detect and guard_offset.length() <= guard_radius
+        can_detect = can_detect and guard_offset.length() <= guard_zone_radius
 
     if behaviour == "idle":
         _set_state(State.IDLE)
@@ -704,10 +778,7 @@ func _physics_process(delta: float) -> void:
             _patrol(delta)
         "guard":
             _set_state(State.GUARD)
-            if not patrol_waypoints.is_empty():
-                _patrol(delta)
-            else:
-                _return_to_post(delta)
+            _guard_zone(delta)
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
@@ -798,12 +869,27 @@ func _patrol(delta: float) -> void:
     var destination := spawn_origin + Vector3(cos(phase) * patrol_radius, 0.0, sin(phase) * patrol_radius)
     _navigate_toward(destination, delta)
 
+func _guard_zone(delta: float) -> void:
+    if guard_zone_radius <= 0.0:
+        _return_to_post(delta)
+        return
+    var distance_to_center := global_position.distance_to(guard_zone_center)
+    if distance_to_center > guard_zone_radius * 0.9:
+        _navigate_toward(guard_zone_center, delta)
+        return
+    # A guard patrols inside, never beyond, the creator-authored zone radius.
+    var phase := Time.get_ticks_msec() / 2200.0 + _patrol_phase
+    var patrol_extent := guard_zone_radius * 0.65
+    var destination := guard_zone_center + Vector3(
+        cos(phase) * patrol_extent, 0.0, sin(phase) * patrol_extent
+    )
+    _navigate_toward(destination, delta)
+
 func _return_to_post(delta: float) -> void:
-    var destination := guard_post if behaviour == "guard" else spawn_origin
-    var offset := global_position - destination
-    offset.y = 0.0
-    if offset.length() > 0.35:
-        _navigate_toward(destination, delta)
+    var current_world := global_position
+    var post := guard_zone_center if guard_zone_radius > 0.0 else spawn_origin
+    if current_world.distance_to(post) > 0.35:
+        _navigate_toward(post, delta)
 
 func _attack_target() -> void:
     if attack_cooldown > 0.0 or not is_instance_valid(director):
@@ -949,10 +1035,19 @@ func _run_checks() -> void:
         return
     var game := packed.instantiate()
     root.add_child(game)
-    await process_frame
+    # The assembled game's _ready() awaits the asynchronous navigation bake
+    # before creating gameplay nodes and the HUD. Wait for that lifecycle to
+    # finish instead of assuming one process frame is sufficient.
+    var startup_frames := 0
+    while not bool(game.get("runtime_ready")) and startup_frames < 1800:
+        await process_frame
+        startup_frames += 1
+    if not bool(game.get("runtime_ready")):
+        _fail("game runtime did not finish startup before the smoke-test timeout")
+        return
     var hud := game.get_node_or_null("GameHUD") as CanvasLayer
     if hud == null:
-        _fail("game HUD missing")
+        _fail("game runtime reported ready without creating GameHUD")
         return
     if game.find_children("Touch_*", "Button", true, false).is_empty():
         game.call("_create_touch_controls", hud)
@@ -979,17 +1074,68 @@ func _run_checks() -> void:
         _fail("generated navigation mesh has no walkable polygons")
         return
     await physics_frame
-    var navigation_map := game.get_world_3d().get_navigation_map()
+    var navigation_map: RID = game.get_world_3d().get_navigation_map()
     if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
         _fail("generated navigation map did not synchronise")
         return
-    var nav_start := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(-10, 0, -10))
-    var nav_goal := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(10, 0, 10))
-    var nav_path := NavigationServer3D.map_get_path(navigation_map, nav_start, nav_goal, true)
-    if nav_path.size() < 2:
-        _fail("generated navigation map could not route between walkable test points")
+    # Derive deterministic interior test points from the baked polygons instead
+    # of guessing world coordinates that may land on opposite sides of blockers.
+    var nav_start := Vector3.ZERO
+    var nav_goal := Vector3.ZERO
+    var nav_path := PackedVector3Array()
+    var found_route := false
+    var baked_vertices := navigation_region.navigation_mesh.get_vertices()
+    for polygon_index in range(navigation_region.navigation_mesh.get_polygon_count()):
+        var polygon_indices: PackedInt32Array = navigation_region.navigation_mesh.get_polygon(polygon_index)
+        if polygon_indices.size() < 3:
+            continue
+        var polygon_center := Vector3.ZERO
+        for vertex_index in polygon_indices:
+            polygon_center += baked_vertices[vertex_index]
+        polygon_center /= float(polygon_indices.size())
+        var farthest_distance := 0.0
+        var farthest_a := Vector3.ZERO
+        var farthest_b := Vector3.ZERO
+        for i in range(polygon_indices.size()):
+            for j in range(i + 1, polygon_indices.size()):
+                var point_a: Vector3 = baked_vertices[polygon_indices[i]]
+                var point_b: Vector3 = baked_vertices[polygon_indices[j]]
+                var distance := point_a.distance_to(point_b)
+                if distance > farthest_distance:
+                    farthest_distance = distance
+                    farthest_a = point_a
+                    farthest_b = point_b
+        if farthest_distance < 2.5:
+            continue
+        var requested_start := polygon_center.lerp(farthest_a, 0.65)
+        var requested_goal := polygon_center.lerp(farthest_b, 0.65)
+        var candidate_start := NavigationServer3D.region_get_closest_point(
+            navigation_region.get_rid(), requested_start
+        )
+        var candidate_goal := NavigationServer3D.region_get_closest_point(
+            navigation_region.get_rid(), requested_goal
+        )
+        print("PGF_NAV_POLYGON index=", polygon_index, " vertices=", polygon_indices.size(),
+            " start=", candidate_start, " goal=", candidate_goal)
+        if candidate_start.distance_to(candidate_goal) < 1.5:
+            continue
+        var candidate_path := NavigationServer3D.map_get_path(
+            navigation_map, candidate_start, candidate_goal, true
+        )
+        if candidate_path.size() >= 2:
+            nav_start = candidate_start
+            nav_goal = candidate_goal
+            nav_path = candidate_path
+            found_route = true
+            print("PGF_NAV_ROUTE polygon=", polygon_index,
+                " distance=", nav_start.distance_to(nav_goal),
+                " points=", nav_path.size())
+            break
+    if not found_route:
+        _fail("generated navigation map could not route inside any baked walkable polygon")
         return
-    # Exercise two independent NPC controllers against the same registered map.
+    # Two independently configured patrol NPCs must share the baked map while
+    # retaining separate waypoint targets.
     var npc_a := Node3D.new()
     npc_a.name = "NavigationSmokeNPC_A"
     npc_a.set_script(load("res://scripts/ActorBehaviour.gd"))

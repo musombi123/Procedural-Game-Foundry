@@ -16,13 +16,22 @@ Creator-authored actor behaviour now accepts bounded `patrol_waypoints`, `patrol
 
 The assembler explicitly passes navigation availability into each actor. If baking fails or produces no polygons, actors use the existing bounded direct-steering fallback rather than treating an empty default map as authoritative. Older projects without a generated region retain the same compatibility behaviour. Once a valid map is registered, navigation remains authoritative and actors do not bypass a missing route with direct steering. The Godot assembly smoke script also creates two independent NPC controllers on the same map and checks that both receive distinct patrol targets and active paths. This automated runtime check is implemented but has not yet been executed in this session. Physical path coverage, obstacle clearance, multi-NPC crowd behaviour and device performance still require desktop/Android validation.
 
+## Automatic navigation-region generation
+
+The assembled runtime now creates a `NavigationRegion3D` from the approved procedural terrain specification. It builds deterministic terrain triangles as source geometry, then adds projected carve obstructions for landmarks (blocking by default) and props (only when `blocks_navigation` is explicitly true). This avoids treating transient actor rigs, pickups, and arbitrary imported meshes as walkable ground or blockers. The runtime performs an asynchronous Godot navigation bake, rejects empty polygon output, waits for map registration, and reports a bake failure rather than claiming obstacle-aware routing when the map is not ready.
+
+The bake is intentionally limited to the generated terrain and explicit world-spec blockers. Imported GLB geometry is not automatically treated as walkable or blocking; asset-level navigation tagging and mesh-aware static geometry parsing remain a future extension. Runtime bake cost on large worlds and obstacle fidelity still require profiling and visual review.
+
+## Creator-authored patrol routes and guard zones
+
+Actor descriptors may provide `patrol_waypoints` as ordered world-space `[x, y, z]` positions and `guard_zone` as `{ "center": [x, y, z], "radius": number }`. The assembler transfers these declarative fields into the fixed actor runtime. Patrol NPCs follow the ordered waypoints through their NavigationAgent3D and wrap to the next waypoint; actors without authored waypoints retain the deterministic spawn-area patrol. Guard NPCs patrol within 65% of the configured guard-zone radius and return toward its center when they approach the outer 90% boundary. Without a guard zone they hold their spawn post. Runtime movement remains bounded by the baked navigation mesh when a valid map is registered.
+
 ## Remaining Phase 5 work
 
-1. Run Godot headless validation and inspect generated navmesh coverage, carving, map synchronisation and path reachability.
-2. Physically playtest patrol routes, guard-zone boundaries, obstacle clearance and multiple NPCs on desktop and Android.
-3. Add dialogue definitions, interaction routing and conversation state.
-4. Add mission reward/failure rules and checkpoint/death/respawn integration.
-5. Profile navigation bake startup cost and NPC path-query performance; move to asynchronous baking or cached navigation data if measurements justify it.
+1. Add route validation that confirms authored patrol points and guard-zone centers are on reachable walkable polygons before assembly approval.
+2. Add dialogue definitions, interaction routing and conversation state.
+3. Add mission reward/failure rules and checkpoint/death/respawn integration.
+4. Expand device playtests for obstacle clearance, multi-NPC movement/avoidance, perception, combat, defeat progression and performance.
 
 ## Safety and execution boundary
 

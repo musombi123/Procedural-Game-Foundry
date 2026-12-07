@@ -62,7 +62,7 @@ func _objective_requirements_met(objective: Dictionary) -> bool:
         if int(progress.get(dependency_id, 0)) < int(dependency_definition.get("required_count", 1)):
             return false
     return true
-func emit_game_event(event_id: String) -> void:
+func _emit_audio_event(event_id: String) -> void:
     if _audio_events.has(event_id):
         audio_event.emit(String(_audio_events[event_id]))
 
@@ -212,6 +212,9 @@ func damage_player(amount: int) -> void:
             respawn_player()
         else:
             lose_game()
+
+func set_player(player: Node3D) -> void:
+    player_ref = player
 
 func set_checkpoint(checkpoint_id: String, world_position: Vector3 = Vector3.ZERO) -> void:
     var normalized_id := checkpoint_id.strip_edges()
