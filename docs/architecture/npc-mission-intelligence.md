@@ -1,31 +1,23 @@
 # Phase 5 — NPC & Mission Intelligence
 
-## First delivery: deterministic NPC combat state machine
+## Implemented runtime capabilities
 
-The assembled Godot runtime now emits a bounded, fixed-template actor controller with explicit states:
+### NPC state machine and combat
+The generated Godot actor controller provides IDLE, PATROL, GUARD, ALERT, CHASE, ATTACK, RETURN and DEAD states. It includes deterministic patrol movement, target-loss grace, return-to-post behaviour, bounded movement/detection/attack settings, attack cooldown and idempotent defeat-objective progression.
 
-- **IDLE** — remains stationary
-- **PATROL** — follows a deterministic patrol orbit around its authored spawn point
-- **GUARD** — holds its post and returns after pursuing a detected player
-- **ALERT** — remembers a lost target for a short grace period
-- **CHASE** — pursues a detected player
-- **ATTACK** — applies configured damage with a cooldown
-- **RETURN** — moves back toward the authored post
-- **DEAD** — terminal state; defeat objectives are reported once
+### NavigationAgent3D path following
+Each configured actor now owns a Godot `NavigationAgent3D`. Chase and return movement request a path and follow `get_next_path_position()` when a registered navigation map is synchronised. If no usable map exists, the runtime uses the bounded direct-steering fallback to preserve playability for existing projects. If a valid navigation map exists but reports no route, the actor stops rather than deliberately steering through obstacles.
 
-Actor health, movement speed, detection range, attack range and damage are bounded by the creator-authored gameplay contract. Defeat objectives are advanced only when the matching actor reaches its terminal state. Repeated damage after death cannot award duplicate objective progress.
-
-## Runtime boundary
-
-The current delivery is a deterministic distance-based steering controller. It does **not** claim obstacle-aware pathfinding or baked navigation meshes. Actors are still attached to imported GLB rigs; this phase does not yet provide full skeletal locomotion, animation blending, cover seeking, squad tactics or dynamic obstacle avoidance.
+This is **navigation-agent integration**, not automatic navmesh generation. A project must provide a baked/registered navigation map before obstacle-aware pathfinding can occur. Automatic navigation-region creation, navmesh baking from approved world geometry, route authoring and device-level navigation validation remain outstanding.
 
 ## Remaining Phase 5 work
 
-1. Bake and validate navigation meshes from approved walkable world geometry.
-2. Integrate NavigationAgent3D path following with safe fallback when no navigation map is available.
-3. Add creator-authored patrol routes and guard zones with reference validation.
-4. Add dialogue definitions, interaction routing and conversation state.
-5. Add mission failure/reward rules and checkpoint/death/respawn integration.
-6. Expand headless and device playtests to verify actor perception, movement, damage, defeat progression and performance.
+1. Generate and bake NavigationRegion3D navigation meshes from approved walkable geometry; validate map synchronisation and coverage.
+2. Add creator-authored patrol waypoints, guard zones and route validation.
+3. Add dialogue definitions, interaction routing and conversation state.
+4. Add mission reward/failure rules and checkpoint/death/respawn integration.
+5. Expand headless and device playtests for perception, path following, combat, defeat progression and performance.
 
-Creator-authored data remains declarative. The compiler continues to emit fixed templates; arbitrary creator-supplied scripts are never evaluated.
+## Safety and execution boundary
+
+Creator-authored data remains declarative. The compiler emits fixed Godot templates; arbitrary creator-supplied scripts are not evaluated. Godot remains the authoritative gameplay runtime, and existing API routes and gameplay request fields are preserved.
