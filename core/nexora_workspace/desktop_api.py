@@ -622,9 +622,9 @@ def register_desktop_factory_routes(app: Any, manager: Any) -> None:
             import keyring
             keyring.set_password(PUBLISHING_KEYRING_SERVICE, owner_id + ":" + pid + ":android", keystore_password)
         except HTTPException:
+            # Validation happens before replacing the existing keystore. Keep
+            # previously configured credentials intact when a replacement is rejected.
             try: temporary.unlink(missing_ok=True)
-            except OSError: pass
-            try: destination.unlink(missing_ok=True)
             except OSError: pass
             raise
         except Exception as exc:
