@@ -18,7 +18,7 @@ The bake is intentionally limited to the generated terrain and explicit world-sp
 
 ## Creator-authored patrol routes and guard zones
 
-Actor descriptors may provide `patrol_waypoints` as ordered world-space `[x, y, z]` positions and `guard_zone` as `{ "center": [x, y, z], "radius": number }`. The assembler transfers these declarative fields into the fixed actor runtime. Patrol NPCs follow the ordered waypoints through their NavigationAgent3D and wrap to the next waypoint; actors without authored waypoints retain the deterministic spawn-area patrol. Guard NPCs return to the configured guard-zone center (or their spawn position when no zone is supplied). Runtime movement remains bounded by the baked navigation mesh when a valid map is registered.
+Actor descriptors may provide `patrol_waypoints` as ordered world-space `[x, y, z]` positions and `guard_zone` as `{ "center": [x, y, z], "radius": number }`. The assembler transfers these declarative fields into the fixed actor runtime. Patrol NPCs follow the ordered waypoints through their NavigationAgent3D and wrap to the next waypoint; actors without authored waypoints retain the deterministic spawn-area patrol. Guard NPCs patrol within 65% of the configured guard-zone radius and return toward its center when they approach the outer 90% boundary. Without a guard zone they hold their spawn post. Runtime movement remains bounded by the baked navigation mesh when a valid map is registered.
 
 ## Remaining Phase 5 work
 
