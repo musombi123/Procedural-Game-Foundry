@@ -65,11 +65,14 @@ begin
     interactive session. }
   { Keep the executable path quoted inside schtasks' /TR argument so
     profile and install directories containing spaces remain intact. }
-  { schtasks parses /TR as a command string. Doubling the surrounding
-    quotes preserves the executable path, including spaces, as one command. }
+  { Quote the complete /TR value once. Windows passes the path, including
+    spaces, to schtasks as one argument; Task Scheduler stores it as the
+    executable command rather than as a shell command string. }
   Parameters :=
-    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR ""' +
-    AgentPath + '"" /RL LIMITED /IT /F';
+    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR "' +
+    AgentPath + '" /RL LIMITED /IT /F';
+
+  Log('Registering NEXORA Local Agent supervisor with schtasks: ' + Parameters);
 
   if not Exec(ExpandConstant('{sys}\schtasks.exe'), Parameters, '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode) then
@@ -79,6 +82,7 @@ begin
     RaiseException('Windows Task Scheduler rejected the NEXORA Local Agent supervisor registration (exit ' +
       IntToStr(ResultCode) + ').');
 
+  Log('schtasks supervisor registration exit code: ' + IntToStr(ResultCode));
   Log('NEXORA Local Agent per-user supervisor task registered (every minute; single-instance mutex prevents duplicate workers).');
   if not Exec(ExpandConstant('{sys}\schtasks.exe'),
     '/Run /TN "NEXORA Local Agent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
