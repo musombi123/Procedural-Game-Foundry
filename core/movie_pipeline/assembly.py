@@ -665,7 +665,9 @@ func _physics_process(delta: float) -> void:
     var distance := offset.length()
     var can_detect := detection_range > 0.0 and distance <= detection_range
     if behaviour == "guard" and guard_radius > 0.0:
-        can_detect = can_detect and target.global_position.distance_to(guard_post) <= guard_radius
+        guard_offset := target.global_position - guard_post
+        guard_offset.y = 0.0
+        can_detect = can_detect and guard_offset.length() <= guard_radius
 
     if behaviour == "idle":
         _set_state(State.IDLE)
@@ -759,6 +761,8 @@ func _move_toward(destination: Vector3, delta: float, follow_navigation_height: 
     direction.y = 0.0
     var horizontal_distance := direction.length()
     if horizontal_distance < 0.01:
+        if follow_navigation_height:
+            global_position.y = move_toward(global_position.y, destination.y, move_speed * delta)
         return
     var step_distance := minf(move_speed * delta, horizontal_distance)
     var step_ratio := step_distance / maxf(horizontal_distance, 0.001)
@@ -771,7 +775,9 @@ func _move_toward(destination: Vector3, delta: float, follow_navigation_height: 
 func _patrol(delta: float) -> void:
     if not patrol_waypoints.is_empty():
         var destination: Vector3 = patrol_waypoints[patrol_waypoint_index]
-        if global_position.distance_to(destination) <= 0.6:
+        var waypoint_offset := global_position - destination
+        waypoint_offset.y = 0.0
+        if waypoint_offset.length() <= 0.6:
             patrol_waypoint_index = (patrol_waypoint_index + 1) % patrol_waypoints.size()
             destination = patrol_waypoints[patrol_waypoint_index]
         _navigate_toward(destination, delta)
@@ -782,7 +788,9 @@ func _patrol(delta: float) -> void:
 
 func _return_to_post(delta: float) -> void:
     var destination := guard_post if behaviour == "guard" else spawn_origin
-    if global_position.distance_to(destination) > 0.35:
+    var offset := global_position - destination
+    offset.y = 0.0
+    if offset.length() > 0.35:
         _navigate_toward(destination, delta)
 
 func _attack_target() -> void:
