@@ -185,6 +185,9 @@ def test_movie_pipeline_assembles_and_runs_gameplay_end_to_end(tmp_path):
     assert manifest["validation"] == {
         "editor_import":"passed", "headless_runtime":"passed", "gameplay_e2e":"passed"
     }
+    assert manifest["navigation"]["enabled"] is True
+    assert manifest["navigation"]["validation"] == "baked-obstacle-route-and-multi-npc-passed"
+    assert (project / "game/navigation/world_navmesh.tres").is_file()
     assert (project / "game/project.godot").is_file()
     assert (project / "game/assets/player-avatar.glb").is_file()
     assert (project / "game/assets/audio/pickup.wav").is_file()
