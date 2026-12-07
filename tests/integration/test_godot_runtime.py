@@ -134,11 +134,11 @@ def test_movie_pipeline_assembles_and_runs_gameplay_end_to_end(tmp_path):
         "props": []
     }
     (root / "environment/world-spec.json").write_text(json.dumps(world_spec))
-    actor_translations = {"guard-1_rig": [-14, 0, 0], "guard-2_rig": [14, 0, 0]}
+    # Match Blender output: visual rigs stay at the scene origin; the gameplay
+    # actor spec supplies the world spawn through each rig's NavigationAgent child.
     _write_minimal_glb(
         root / "actors-props/revision-0/actors-props.glb",
-        ["guard-1_rig", "guard-2_rig", "key-1"],
-        actor_translations
+        ["guard-1_rig", "guard-2_rig", "key-1"]
     )
     actors_manifest = {"actors":[
         {"id":"guard-1","rig":"guard-1_rig"},
