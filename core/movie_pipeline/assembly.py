@@ -282,9 +282,9 @@ func _build_navigation() -> void:
     var navigation_map: RID = get_world_3d().get_navigation_map()
     var navigation_region := NavigationRegion3D.new()
     navigation_region.name = "GeneratedNavigationRegion"
-    navigation_region.navigation_map = navigation_map
     navigation_region.navigation_mesh = navigation_mesh
     add_child(navigation_region)
+    NavigationServer3D.region_set_map(navigation_region.get_rid(), navigation_map)
     # Wait for both region registration and map synchronization. Async map
     # iterations can require more than one physics frame on headless runners.
     var navigation_sync_frames := 0
