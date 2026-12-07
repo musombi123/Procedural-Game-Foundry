@@ -32,7 +32,7 @@ export default function GameplayFoundry({ projectId, api, ready, busy, onBuilt }
   }
   return <div style={{ marginTop:14,padding:16,border:"1px solid #354b64",borderRadius:12,background:"#0d1725" }}>
     <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
-      <div><b>Gameplay Compiler</b><p style={{margin:"5px 0 12px",color:"#9fb0c4",fontSize:13}}>Creator-authored JSON contract · deterministic Godot scripts · no AI inference</p></div>
+      <div><b>Gameplay Compiler</b><p style={{margin:"5px 0 12px",color:"#9fb0c4",fontSize:13}}>Creator-authored JSON contract · deterministic Godot scripts · no AI inference</p><p style={{margin:"0 0 12px",color:"#a9b8c9",fontSize:12}}>NPC navigation: patrol actors may define at least two <code>patrol_waypoints</code> entries with <code>id</code> and <code>position: [x, y, z]</code>. Guard actors may define <code>guard_zone: {"{ center: [x, y, z], radius: 10 }"}</code>. Coordinates must lie inside the approved world and on walkable ground.</p></div>
       <span style={{color:ready?"#7ec79c":"#d9b56d",fontSize:11,fontWeight:800}}>{ready?"READY TO COMPILE":"WAITING FOR AUDIO APPROVAL"}</span>
     </div>
     <textarea aria-label="Gameplay specification JSON" spellCheck={false} value={source} onChange={event=>setSource(event.target.value)}
