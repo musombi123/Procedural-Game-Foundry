@@ -74,7 +74,7 @@ jobs:
             Sort-Object FullName -Descending |
             Select-Object -First 1
           if (-not $signtool) { throw "Windows SDK SignTool was not found." }
-          $files = Get-ChildItem "dist\\NEXORA.LocalAgent" -Recurse -File |
+          $files = Get-ChildItem "dist\NEXORA.LocalAgent" -Recurse -File |
             Where-Object { $_.Extension -in @(".exe", ".dll") }
           foreach ($file in $files) {
             & $signtool.FullName sign /sha1 $env:NEXORA_SIGNING_THUMBPRINT /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 $file.FullName
@@ -125,9 +125,9 @@ jobs:
 
           $ErrorActionPreference = "Stop"
           $agentRoot = Join-Path $env:LOCALAPPDATA "NEXORA"
-          $installRoot = Join-Path $env:LOCALAPPDATA "Programs\\NEXORA\\Local Agent"
+          $installRoot = Join-Path $env:LOCALAPPDATA "Programs\NEXORA\Local Agent"
           $uninstaller = Join-Path $installRoot "unins000.exe"
-          $taskScheduler = Join-Path $env:WINDIR "System32\\schtasks.exe"
+          $taskScheduler = Join-Path $env:WINDIR "System32\schtasks.exe"
 
           try {
             Write-Host "[NEXORA-SMOKE] Waiting for local health endpoint."
@@ -145,7 +145,7 @@ jobs:
             if (-not $health -or $health.status -ne "ready" -or $health.service -ne "NEXORA Local Compute Agent") {
               Write-Host "[NEXORA-SMOKE] Health response: $($health | ConvertTo-Json -Depth 5 -Compress)"
               if ($lastHealthError) { Write-Host "[NEXORA-SMOKE] Last health error: $($lastHealthError | Out-String)" }
-              $agentLog = Join-Path $agentRoot "Agent\\logs\\local-agent.log"
+              $agentLog = Join-Path $agentRoot "Agent\logs\local-agent.log"
               if (Test-Path $agentLog) { Get-Content $agentLog -Tail 120 | Write-Host }
               throw "The installed NEXORA Local Agent did not become healthy on 127.0.0.1:8765."
             }
@@ -164,14 +164,14 @@ jobs:
               Write-Host $taskXmlText
               throw "The NEXORA supervisor task is missing its one-minute crash-recovery interval."
             }
-            if ($taskXmlText -notmatch '<Command>"?[^<]*NEXORA\\.LocalAgent\\.exe"?</Command>') {
+            if ($taskXmlText -notmatch '<Command>"?[^<]*NEXORA\.LocalAgent\.exe"?</Command>') {
               Write-Host "Windows Task Scheduler XML returned for the registered NEXORA supervisor:"
               Write-Host $taskXmlText
               throw "The NEXORA supervisor task does not point to the installed Local Agent executable."
             }
             Write-Host "[NEXORA-SMOKE] Scheduled supervisor task passed."
 
-            if (-not (Test-Path (Join-Path $agentRoot "Agent\\logs"))) {
+            if (-not (Test-Path (Join-Path $agentRoot "Agent\logs"))) {
               throw "The NEXORA Local Agent data/log directory was not created."
             }
             if (-not (Test-Path $uninstaller)) { throw "The NEXORA Local Agent uninstaller was not installed." }
@@ -193,7 +193,7 @@ jobs:
           } catch {
             Write-Host "[NEXORA-SMOKE] FAILED: $($_ | Out-String)"
             Write-Host "[NEXORA-SMOKE] Script location: $($_.InvocationInfo.PositionMessage)"
-            $agentLog = Join-Path $agentRoot "Agent\\logs\\local-agent.log"
+            $agentLog = Join-Path $agentRoot "Agent\logs\local-agent.log"
             if (Test-Path $agentLog) { Write-Host "[NEXORA-SMOKE] Agent log:"; Get-Content $agentLog -Tail 120 | Write-Host }
             throw
           }
