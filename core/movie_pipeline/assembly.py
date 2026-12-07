@@ -1106,10 +1106,10 @@ func _run_checks() -> void:
         var requested_start := polygon_center.lerp(farthest_a, 0.65)
         var requested_goal := polygon_center.lerp(farthest_b, 0.65)
         var candidate_start := NavigationServer3D.region_get_closest_point(
-            navigation_region_rid, requested_start
+            navigation_region.get_rid(), requested_start
         )
         var candidate_goal := NavigationServer3D.region_get_closest_point(
-            navigation_region_rid, requested_goal
+            navigation_region.get_rid(), requested_goal
         )
         print("PGF_NAV_POLYGON index=", polygon_index, " vertices=", polygon_indices.size(),
             " start=", candidate_start, " goal=", candidate_goal)
