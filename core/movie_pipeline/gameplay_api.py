@@ -15,6 +15,8 @@ class ObjectiveSpec(BaseModel):
     kind: Literal["collect", "interact", "defeat", "reach", "survive"]
     target_id: str | None = Field(default=None, max_length=40)
     required_count: int = Field(default=1, ge=1, le=1000)
+    optional: bool = False
+    requires: list[str] = Field(default_factory=list, max_length=20)
 
 class MissionSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -70,6 +72,30 @@ class GameplayBuildRequest(BaseModel):
             raise ValueError("Mission IDs must be unique")
         if len(objective_ids) != len(set(objective_ids)):
             raise ValueError("Objective IDs must be unique across all missions")
+        objective_by_id = {obj.id: obj for mission in self.missions for obj in mission.objectives}
+        for objective in objective_by_id.values():
+            if len(objective.requires) != len(set(objective.requires)):
+                raise ValueError(f"Objective {objective.id} contains duplicate dependencies")
+            if objective.id in objective.requires:
+                raise ValueError(f"Objective {objective.id} cannot depend on itself")
+            for dependency in objective.requires:
+                if dependency not in objective_by_id:
+                    raise ValueError(f"Objective {objective.id} requires unknown objective: {dependency}")
+        # Reject dependency cycles before writing any generated artifacts.
+        visiting = set()
+        visited = set()
+        def visit(objective_id: str):
+            if objective_id in visiting:
+                raise ValueError("Objective dependency cycle detected")
+            if objective_id in visited:
+                return
+            visiting.add(objective_id)
+            for dependency in objective_by_id[objective_id].requires:
+                visit(dependency)
+            visiting.remove(objective_id)
+            visited.add(objective_id)
+        for objective_id in objective_by_id:
+            visit(objective_id)
         for item in self.interactions:
             if item.objective_id and item.objective_id not in objective_ids:
                 raise ValueError(f"Interaction references unknown objective: {item.objective_id}")
