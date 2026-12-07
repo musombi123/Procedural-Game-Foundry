@@ -182,18 +182,6 @@ jobs:
             if (-not (Test-Path $uninstaller)) { throw "The NEXORA Local Agent uninstaller was not installed." }
             Write-Host "[NEXORA-SMOKE] Install paths and uninstaller verified."
 
-            Write-Host "[NEXORA-SMOKE] Running uninstaller."
-            & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-            $uninstallExitCode = $LASTEXITCODE
-            if ($uninstallExitCode -ne 0) { throw "NEXORA Local Agent uninstall failed (exit $uninstallExitCode)." }
-            Start-Sleep -Seconds 2
-
-            & $taskScheduler /Query /TN "NEXORA Local Agent" 2>$null
-            $remainingTaskExitCode = $LASTEXITCODE
-            if ($remainingTaskExitCode -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
-            # A nonzero schtasks exit is expected here: it proves uninstall removed the task.
-            # Clear the native-command status so this successful smoke test exits with code 0.
-            $global:LASTEXITCODE = 0
             $foundryRoot = Join-Path $agentRoot "Foundry"
             $preservationMarker = Join-Path $foundryRoot "installer-upgrade-preservation.txt"
             New-Item -ItemType Directory -Path $foundryRoot -Force | Out-Null
@@ -240,6 +228,7 @@ jobs:
             & $taskScheduler /Query /TN "NEXORA Local Agent" 2>$null
             $remainingTaskExitCode = $LASTEXITCODE
             if ($remainingTaskExitCode -eq 0) { throw "Uninstall left the NEXORA scheduled task registered." }
+            # A nonzero schtasks exit is expected: it proves the task was removed.
             $global:LASTEXITCODE = 0
             if (-not (Test-Path -LiteralPath $preservationMarker)) {
               throw "Uninstall unexpectedly removed customer Foundry data."
