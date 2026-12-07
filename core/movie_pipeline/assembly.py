@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from core.movie_pipeline.models import StageId, StageState
 from core.movie_pipeline.service import PipelineStore
+from core.validation.production import validate_assembled_game
 
 APPROVED_INPUTS = (
     StageId.ANALYSIS, StageId.PLAYER, StageId.ENVIRONMENT,
@@ -839,6 +840,19 @@ screen/immersive_mode=true
         "requires_creator_review": True,
     }
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    production_report = validate_assembled_game(destination)
+    manifest["production_validation"] = production_report
+    manifest["production_state"] = "Ready for Playtest" if production_report["valid"] else "Validation Failed"
+    (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if not production_report["valid"]:
+        failed_checks = [
+            check for check in production_report["checks"]
+            if check["status"] != "passed"
+        ]
+        raise RuntimeError(
+            "Static production validation failed: "
+            + json.dumps(failed_checks, ensure_ascii=False)[:4000]
+        )
     editor = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--editor", "--quit"],
                             capture_output=True, text=True, timeout=240)
     editor_output = editor.stdout + "\n" + editor.stderr
@@ -854,6 +868,7 @@ screen/immersive_mode=true
     if runtime_result.returncode != 0 or "SCRIPT ERROR:" in runtime_output or "Parse Error" in runtime_output:
         raise RuntimeError("Godot headless runtime smoke test failed:\n" + runtime_output[-5000:])
     manifest["validation"] = {"editor_import": "passed", "headless_runtime": "passed", "gameplay_e2e": "passed"}
+    manifest["production_state"] = "Ready for Playtest"
     (destination / "assembly-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
