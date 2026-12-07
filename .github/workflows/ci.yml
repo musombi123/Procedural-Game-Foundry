@@ -226,6 +226,19 @@ jobs:
               encoding="utf-8",
           )
           PY
+      - name: Generate SPDX software bill of materials
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ runner.temp }}/nexora-export-game/build/provenance/software-bill-of-materials.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: true
+      - name: Include project license register
+        run: |
+          cp LICENSES.md "${{ runner.temp }}/nexora-export-game/build/provenance/LICENSES.md"
+          cp LICENSE "${{ runner.temp }}/nexora-export-game/build/provenance/PROJECT-LICENSE"
       - uses: actions/upload-artifact@v4
         with:
           name: nexora-foundry-native-builds
