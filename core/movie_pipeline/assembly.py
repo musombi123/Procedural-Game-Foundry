@@ -279,18 +279,29 @@ func _build_navigation() -> void:
         return
     # Register the completed mesh only after baking. Assigning an empty mesh to
     # a region before the async bake does not reliably publish the mutated data.
+    var navigation_map: RID = get_world_3d().get_navigation_map()
     var navigation_region := NavigationRegion3D.new()
     navigation_region.name = "GeneratedNavigationRegion"
+    navigation_region.navigation_map = navigation_map
     navigation_region.navigation_mesh = navigation_mesh
     add_child(navigation_region)
-    # Give the NavigationServer a physics frame to register the baked region.
-    await get_tree().physics_frame
-    var navigation_map: RID = get_world_3d().get_navigation_map()
-    if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
+    # Wait for both region registration and map synchronization. Async map
+    # iterations can require more than one physics frame on headless runners.
+    var navigation_sync_frames := 0
+    while navigation_sync_frames < 120:
+        await get_tree().physics_frame
+        if NavigationServer3D.map_get_iteration_id(navigation_map) > 0 and not NavigationServer3D.map_get_regions(navigation_map).is_empty():
+            break
+        navigation_sync_frames += 1
+    var registered_regions := NavigationServer3D.map_get_regions(navigation_map)
+    var navigation_iteration := NavigationServer3D.map_get_iteration_id(navigation_map)
+    print("PGF_NAV_MAP_SYNC regions=", registered_regions.size(),
+        " iteration=", navigation_iteration, " waited_frames=", navigation_sync_frames)
+    if not navigation_map.is_valid() or navigation_iteration <= 0:
         push_error("Navigation bake failed: generated map did not synchronise")
         navigation_region.queue_free()
         return
-    if NavigationServer3D.map_get_regions(navigation_map).is_empty():
+    if registered_regions.is_empty():
         push_error("Navigation bake failed: completed region was not registered on the world map")
         navigation_region.queue_free()
         return
