@@ -30,6 +30,7 @@ from core.asset_registry.registry import AssetRegistry
 from core.build_engine.godot_cli import executable as godot_executable
 from core.game_assembler.godot import assemble_godot_project
 from core.nexora_workspace.default_assets import infer_pack, install_pack
+from core.nexora_workspace.export_manifest import sha256_file, write_release_manifest
 from core.nexora_workspace.polyhaven_assets import auto_install_from_prompt
 from core.project_engine.models import ProjectCreate, SceneObject, WorldDocument
 from core.validation.validator import validate_project
@@ -700,6 +701,8 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                 "filename": artifact_filename,
                 "path": str(artifact_path.relative_to(folder)),
                 "content_type": artifact_content_type,
+                "size_bytes": artifact_path.stat().st_size,
+                "sha256": sha256_file(artifact_path),
             }
             if platform == "android":
                 artifact_record.update({
@@ -710,6 +713,38 @@ def _run_workspace_job(job_id: str, project_id: str, kind: str, target: str, and
                     "build_type": str((android or {}).get("build_type") or "debug").lower(),
                 })
             output_records.append(artifact_record)
+
+        try:
+            version_result = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15)
+            engine_version = (version_result.stdout or version_result.stderr or "").strip()[:128] if version_result.returncode == 0 else "unknown"
+        except (OSError, subprocess.SubprocessError):
+            engine_version = "unknown"
+        manifest_path = write_release_manifest(
+            project_root=folder,
+            project_id=project_id,
+            job_id=job_id,
+            artifacts=output_records,
+            engine_version=engine_version,
+            asset_provenance=[
+                {
+                    "id": item.get("id"),
+                    "filename": item.get("filename"),
+                    "kind": item.get("kind"),
+                    "license": item.get("license"),
+                    "sha256": item.get("sha256"),
+                    "origin": item.get("origin"),
+                }
+                for item in _asset_rows(folder)
+            ],
+        )
+        output_records.append({
+            "id": f"{target}-release-manifest",
+            "filename": "release-manifest.json",
+            "path": manifest_path.relative_to(folder).as_posix(),
+            "content_type": "application/json",
+            "size_bytes": manifest_path.stat().st_size,
+            "sha256": sha256_file(manifest_path),
+        })
         _save_artifacts(folder, job_id, output_records)
         billing_note = ""
         if reservation_id and owner_id:
