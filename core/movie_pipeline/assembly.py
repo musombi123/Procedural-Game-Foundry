@@ -233,7 +233,9 @@ func _bake_navigation_mesh() -> void:
         return
 
     var cache_path := "res://navigation/world_navmesh.tres"
-    var cached_mesh := load(cache_path) as NavigationMesh if ResourceLoader.exists(cache_path) else null
+    var cached_mesh: NavigationMesh
+    if ResourceLoader.exists(cache_path):
+        cached_mesh = load(cache_path) as NavigationMesh
     if cached_mesh != null:
         navigation_mesh = cached_mesh
     else:
@@ -763,10 +765,10 @@ func _physics_process(delta: float) -> void:
     var offset := target.global_position - actor_world_position
     offset.y = 0.0
     var distance := offset.length()
-    var inside_guard_zone := not has_guard_zone or Vector2(
+    var inside_guard_zone := guard_zone_valid and (not has_guard_zone or Vector2(
         target.global_position.x - guard_zone_center.x,
         target.global_position.z - guard_zone_center.z
-    ).length() <= guard_zone_radius
+    ).length() <= guard_zone_radius)
     var can_detect := detection_range > 0.0 and distance <= detection_range and inside_guard_zone
 
     if behaviour == "idle":
@@ -1281,9 +1283,10 @@ screen/immersive_mode=true
         raise RuntimeError("Godot gameplay end-to-end smoke test failed:\n" + functional_output[-5000:])
     if manifest["navigation"]["enabled"]:
         navigation_resource = destination / "navigation" / "world_navmesh.tres"
-        if not navigation_resource.is_file() or "PGF_NAVIGATION_READY" not in functional_output:
-            raise RuntimeError("Godot navigation bake did not produce a reusable navigation resource:\n" + functional_output[-5000:])
-        manifest["navigation"]["validation"] = "baked-and-synchronised"
+        required_markers = ("PGF_NAVIGATION_READY", "PGF_NAVIGATION_MULTI_NPC_OK")
+        if not navigation_resource.is_file() or any(marker not in functional_output for marker in required_markers):
+            raise RuntimeError("Godot navigation bake, obstacle route or multi-NPC validation failed:\n" + functional_output[-5000:])
+        manifest["navigation"]["validation"] = "baked-obstacle-route-and-multi-npc-passed"
     else:
         manifest["navigation"]["validation"] = "disabled-by-world-spec"
     runtime_result = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--quit-after", "90"],
@@ -1358,7 +1361,7 @@ def register_assembly_routes(app, manager_provider):
             manifest = assemble_movie_game(folder, pipeline, executable)
             output = {"project": "game/project.godot", "main_scene": "game/main.tscn",
                       "manifest": "game/assembly-manifest.json", "validation": manifest["validation"],
-                      "requires_creator_review": True}
+                      "navigation": manifest["navigation"], "requires_creator_review": True}
             reviewed = store.mark_review(StageId.ASSEMBLY, output,
                 "Godot project assembled and passed editor import plus headless runtime checks; playtest controls, collisions, objectives and audio before approval")
         except Exception as exc:
@@ -1373,6 +1376,7 @@ def register_assembly_routes(app, manager_provider):
                 "stage": next(item.model_dump(mode="json") for item in reviewed.stages if item.stage == StageId.ASSEMBLY),
                 "project": output["project"], "main_scene": output["main_scene"],
                 "manifest": output["manifest"], "validation": output["validation"],
+                "navigation": output["navigation"],
                 "mission_count": manifest["mission_count"], "objective_count": manifest["objective_count"],
                 "actor_count": manifest["actor_count"], "prop_count": manifest["prop_count"],
                 "audio_effect_count": manifest["audio_effect_count"], "requires_creator_review": True}
