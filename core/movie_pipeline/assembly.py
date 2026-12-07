@@ -1510,10 +1510,27 @@ def register_assembly_routes(app, manager_provider):
         archive = folder / "assembled-game.zip"
         temporary_archive = folder / f".assembled-game-{uuid4().hex}.zip"
         try:
+            if game.is_symlink() or not game.is_dir():
+                raise HTTPException(409, "Assembled game directory is not a safe local directory")
+            resolved_game = game.resolve()
             with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
                 for item in game.rglob("*"):
-                    if item.is_file():
-                        bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
+                    # Never follow links while packaging creator-owned projects:
+                    # a linked file could otherwise copy data from outside the game.
+                    if item.is_symlink():
+                        raise HTTPException(
+                            409, "Assembled game contains a symbolic link; rebuild before downloading"
+                        )
+                    if not item.is_file():
+                        continue
+                    resolved_item = item.resolve()
+                    try:
+                        resolved_item.relative_to(resolved_game)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            409, "Assembled game contains a file outside its project directory"
+                        ) from exc
+                    bundle.write(item, Path("NexoraFoundry") / item.relative_to(game))
             os.replace(temporary_archive, archive)
         finally:
             temporary_archive.unlink(missing_ok=True)
