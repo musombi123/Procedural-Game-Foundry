@@ -64,21 +64,27 @@ begin
     user-scoped task inside the signed-in interactive session. }
   { Keep the executable path quoted inside schtasks' /TR argument so
     profile and install directories containing spaces remain intact. }
+  { schtasks parses /TR as a command string. Doubling the surrounding
+    quotes preserves the executable path, including spaces, as one command. }
   Parameters :=
-    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR "' + #92 + '"' +
-    AgentPath + #92 + '"" /RL LIMITED /IT /F';
+    '/Create /SC MINUTE /MO 1 /TN "NEXORA Local Agent" /TR ""' +
+    AgentPath + '"" /RL LIMITED /IT /F';
 
-  if Exec(ExpandConstant('{sys}\schtasks.exe'), Parameters, '',
-    SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-  begin
-    Log('NEXORA Local Agent per-user supervisor task registered (every minute; single-instance mutex prevents duplicate workers).');
-    Exec(ExpandConstant('{sys}\schtasks.exe'),
-      '/Run /TN "NEXORA Local Agent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end
-  else
-  begin
-    Log('NEXORA Local Agent supervisor task was not registered (schtasks exit ' + IntToStr(ResultCode) + '). The per-user Startup shortcut remains the sign-in fallback.');
-  end;
+  if not Exec(ExpandConstant('{sys}\\schtasks.exe'), Parameters, '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    RaiseException('Could not launch Windows Task Scheduler to register the NEXORA Local Agent supervisor.');
+
+  if ResultCode <> 0 then
+    RaiseException('Windows Task Scheduler rejected the NEXORA Local Agent supervisor registration (exit ' +
+      IntToStr(ResultCode) + ').');
+
+  Log('NEXORA Local Agent per-user supervisor task registered (every minute; single-instance mutex prevents duplicate workers).');
+  if not Exec(ExpandConstant('{sys}\\schtasks.exe'),
+    '/Run /TN "NEXORA Local Agent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('Could not immediately start the NEXORA Local Agent supervisor task; the Startup shortcut remains available.')
+  else if ResultCode <> 0 then
+    Log('NEXORA Local Agent supervisor task was registered but could not be started immediately (exit ' +
+      IntToStr(ResultCode) + ').');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
