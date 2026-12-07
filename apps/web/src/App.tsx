@@ -30,6 +30,7 @@ export default function App() {
   const [view, setView] = useState<"workspace" | "production" | "world" | "scene" | "ide" | "monetization">("workspace");
   const [world, setWorld] = useState<WorldDocument>(initialWorld(784215));
   const worldRef = useRef(world);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const undoStack = useRef<WorldDocument[]>([]);
   const redoStack = useRef<WorldDocument[]>([]);
   const [selectedObject, setSelectedObject] = useState("");
@@ -174,19 +175,23 @@ export default function App() {
     const cacheKey = "nexora:world-recovery:" + selected;
     try { localStorage.setItem(cacheKey, JSON.stringify({ document: world, updated_at: Date.now(), dirty: true })); } catch { /* local cache is best effort */ }
     setSaveStatus("Saving changes…");
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(selected) + "/world", {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: snapshot
-        });
-        if (!response.ok) throw new Error("Local project save failed");
-        if (JSON.stringify(worldRef.current) === snapshot) {
-          try { localStorage.setItem(cacheKey, JSON.stringify({ document: world, updated_at: Date.now(), dirty: false })); } catch { /* local cache is best effort */ }
-          setSaveStatus("All changes saved");
+    const timer = window.setTimeout(() => {
+      // Serialize writes per Studio instance. Without this queue, a slower older
+      // request can finish after a newer save and overwrite the latest scene.
+      saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
+        try {
+          const response = await localAgentFetch(API + "/api/projects/" + encodeURIComponent(selected) + "/world", {
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: snapshot
+          });
+          if (!response.ok) throw new Error("Local project save failed");
+          if (JSON.stringify(worldRef.current) === snapshot) {
+            try { localStorage.setItem(cacheKey, JSON.stringify({ document: world, updated_at: Date.now(), dirty: false })); } catch { /* local cache is best effort */ }
+            setSaveStatus("All changes saved");
+          }
+        } catch {
+          if (JSON.stringify(worldRef.current) === snapshot) setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
         }
-      } catch {
-        if (JSON.stringify(worldRef.current) === snapshot) setSaveStatus("Recovery copy saved in this browser · reconnect to sync to the PC project folder");
-      }
+      });
     }, 900);
     return () => window.clearTimeout(timer);
   }, [selected, loadedProjectId, world]);
