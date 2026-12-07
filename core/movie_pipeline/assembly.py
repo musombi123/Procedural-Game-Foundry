@@ -229,6 +229,7 @@ func _create_player() -> void:
     camera.current = true
     camera.look_at(player.global_position + Vector3(0, 1.1, 0))
     player.set("director", director)
+    director.set_player(player)
 
 func _instance_actors_and_props() -> void:
     var packed := load("res://assets/actors-props.glb") as PackedScene
@@ -583,7 +584,7 @@ func pgf_interact(_player: Node) -> void:
     if not str(definition.get("objective_id", "")).is_empty():
         director.advance_objective(str(definition.objective_id))
     if action == "activate":
-        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")))
+        director.set_checkpoint(str(definition.get("prop_id", "checkpoint")), global_position)
     queue_free()
 '''
 
