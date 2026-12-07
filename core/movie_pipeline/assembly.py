@@ -283,7 +283,10 @@ func _build_navigation() -> void:
     navigation_region.name = "GeneratedNavigationRegion"
     navigation_region.navigation_mesh = navigation_mesh
     add_child(navigation_region)
-    NavigationServer3D.region_set_map(navigation_region.get_rid(), navigation_map)
+    var navigation_region_rid: RID = navigation_region.get_rid()
+    NavigationServer3D.region_set_navigation_mesh(navigation_region_rid, navigation_mesh)
+    NavigationServer3D.region_set_enabled(navigation_region_rid, true)
+    NavigationServer3D.region_set_map(navigation_region_rid, navigation_map)
     # Wait for both region registration and map synchronization. Async map
     # iterations can require more than one physics frame on headless runners.
     var navigation_sync_frames := 0
@@ -1100,12 +1103,16 @@ func _run_checks() -> void:
                     farthest_b = point_b
         if farthest_distance < 2.5:
             continue
-        var candidate_start := NavigationServer3D.map_get_closest_point(
-            navigation_map, polygon_center.lerp(farthest_a, 0.65)
+        var requested_start := polygon_center.lerp(farthest_a, 0.65)
+        var requested_goal := polygon_center.lerp(farthest_b, 0.65)
+        var candidate_start := NavigationServer3D.region_get_closest_point(
+            navigation_region_rid, requested_start
         )
-        var candidate_goal := NavigationServer3D.map_get_closest_point(
-            navigation_map, polygon_center.lerp(farthest_b, 0.65)
+        var candidate_goal := NavigationServer3D.region_get_closest_point(
+            navigation_region_rid, requested_goal
         )
+        print("PGF_NAV_POLYGON index=", polygon_index, " vertices=", polygon_indices.size(),
+            " start=", candidate_start, " goal=", candidate_goal)
         if candidate_start.distance_to(candidate_goal) < 1.5:
             continue
         var candidate_path := NavigationServer3D.map_get_path(
