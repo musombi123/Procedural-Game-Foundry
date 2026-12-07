@@ -53,6 +53,7 @@ var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
 var navigation_bake_finished := false
+var navigation_bake_succeeded := false
 var runtime_ready := false
 
 func _ready() -> void:
@@ -149,7 +150,6 @@ func _create_terrain_collision() -> void:
             var d := a + segments + 1
             var e := d + 1
             faces.append_array(PackedVector3Array([vertices[a], vertices[d], vertices[b], vertices[b], vertices[d], vertices[e]]))
-    terrain_navigation_faces = faces
     var body := StaticBody3D.new()
     body.name = "GeneratedTerrainCollision"
     var collision := CollisionShape3D.new()
@@ -289,6 +289,7 @@ func _build_navigation() -> void:
         push_error("Navigation bake failed: generated map did not synchronise")
         navigation_region.queue_free()
         return
+    navigation_bake_succeeded = true
     print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count())
 
 func _on_navigation_bake_completed() -> void:
