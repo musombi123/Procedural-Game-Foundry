@@ -48,18 +48,30 @@ var world_spec: Dictionary = {}
 var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
+var navigation_enabled := false
+var navigation_region: NavigationRegion3D
+var navigation_mesh: NavigationMesh
+var navigation_source: NavigationMeshSourceGeometryData3D
+var navigation_bake_complete := false
+var navigation_blocker_count := 0
+var navigation_failure := ""
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
     actor_spec = _read_json("res://gameplay/actors-props.json")
     audio_manifest = _read_json("res://gameplay/audio-manifest.json")
     world_spec = _read_json("res://gameplay/world-spec.json")
+    navigation_enabled = bool(world_spec.get("navigation", {}).get("generate_walkable_surface", false))
+    if navigation_enabled:
+        navigation_source = NavigationMeshSourceGeometryData3D.new()
     _configure_input()
     _create_lighting()
     _instance_environment()
     _create_terrain_collision()
     _create_environment_colliders()
     _create_floor_safety_collision()
+    if navigation_enabled:
+        await _bake_navigation_mesh()
     _create_director()
     _create_player()
     _instance_actors_and_props()
@@ -149,32 +161,155 @@ func _create_terrain_collision() -> void:
     collision.shape = shape
     body.add_child(collision)
     add_child(body)
+    if navigation_enabled and is_instance_valid(navigation_source):
+        navigation_source.add_faces(faces, Transform3D.IDENTITY)
+
+func _add_navigation_obstruction(center: Vector3, size: Vector3) -> void:
+    if not navigation_enabled or not is_instance_valid(navigation_source):
+        return
+    if size.x <= 0.0 or size.y <= 0.0 or size.z <= 0.0:
+        return
+    var half_x := size.x * 0.5
+    var half_z := size.z * 0.5
+    var outline := PackedVector3Array([
+        Vector3(center.x - half_x, 0.0, center.z - half_z),
+        Vector3(center.x + half_x, 0.0, center.z - half_z),
+        Vector3(center.x + half_x, 0.0, center.z + half_z),
+        Vector3(center.x - half_x, 0.0, center.z + half_z),
+    ])
+    navigation_source.add_projected_obstruction(outline, center.y - size.y * 0.5, size.y, false)
+    navigation_blocker_count += 1
 
 func _create_environment_colliders() -> void:
     for landmark in world_spec.get("landmarks", []):
+        if not bool(landmark.get("collision", true)):
+            continue
         var position_data: Array = landmark.get("position", [0, 0, 0])
         var footprint: Array = landmark.get("footprint", [8, 8, 8])
+        var size := Vector3(float(footprint[0]), float(footprint[1]), float(footprint[2]))
+        var center := Vector3(float(position_data[0]), float(position_data[1]) + size.y * 0.5, float(position_data[2]))
         var body := StaticBody3D.new()
         body.name = "Collision_" + str(landmark.get("id", "landmark"))
-        body.position = Vector3(float(position_data[0]), float(position_data[1]) + float(footprint[1]) * 0.5, float(position_data[2]))
+        body.position = center
         var collision := CollisionShape3D.new()
         var shape := BoxShape3D.new()
-        shape.size = Vector3(float(footprint[0]), float(footprint[1]), float(footprint[2]))
+        shape.size = size
         collision.shape = shape
         body.add_child(collision)
         add_child(body)
+        if bool(landmark.get("navigation_blocker", true)):
+            _add_navigation_obstruction(center, size)
     for prop in world_spec.get("props", []):
+        if not bool(prop.get("collision", true)):
+            continue
         var position_data: Array = prop.get("position", [0, 0, 0])
-        var scale := float(prop.get("scale", 1.0))
+        var scale := clampf(float(prop.get("scale", 1.0)), 0.1, 20.0)
+        var geometry := str(prop.get("geometry", "crate"))
+        var size := Vector3.ONE * scale
+        if geometry == "tree":
+            size = Vector3(2.2 * scale, 4.8 * scale, 2.2 * scale)
+        elif geometry == "beacon":
+            size = Vector3(0.8 * scale, 3.4 * scale, 0.8 * scale)
+        var center := Vector3(float(position_data[0]), float(position_data[1]) + size.y * 0.5, float(position_data[2]))
         var body := StaticBody3D.new()
         body.name = "Collision_" + str(prop.get("id", "world-prop"))
-        body.position = Vector3(float(position_data[0]), float(position_data[1]) + scale * 0.5, float(position_data[2]))
+        body.position = center
         var collision := CollisionShape3D.new()
         var shape := BoxShape3D.new()
-        shape.size = Vector3.ONE * scale
+        shape.size = size
         collision.shape = shape
         body.add_child(collision)
         add_child(body)
+        if bool(prop.get("navigation_blocker", true)):
+            _add_navigation_obstruction(center, size)
+
+func _on_navigation_bake_completed() -> void:
+    navigation_bake_complete = true
+
+func _bake_navigation_mesh() -> void:
+    if navigation_source == null or not navigation_source.has_data():
+        navigation_failure = "Approved world produced no navigation source geometry"
+        push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+        return
+
+    var cache_path := "res://navigation/world_navmesh.tres"
+    var cached_mesh := load(cache_path) as NavigationMesh if ResourceLoader.exists(cache_path) else null
+    if cached_mesh != null:
+        navigation_mesh = cached_mesh
+    else:
+        var dimensions: Array = world_spec.get("dimensions", [96, 48, 96])
+        var width := float(dimensions[0])
+        var depth := float(dimensions[2])
+        navigation_mesh = NavigationMesh.new()
+        navigation_mesh.agent_radius = 0.45
+        navigation_mesh.agent_height = 1.8
+        navigation_mesh.agent_max_climb = 0.75
+        navigation_mesh.agent_max_slope = 45.0
+        navigation_mesh.cell_size = 0.25
+        navigation_mesh.cell_height = 0.25
+        navigation_mesh.sample_partition_type = NavigationMesh.SAMPLE_PARTITION_MONOTONE
+        navigation_mesh.filter_ledge_spans = true
+        navigation_mesh.filter_walkable_low_height_spans = true
+        navigation_mesh.filter_baking_aabb = AABB(
+            Vector3(-width * 0.5, -8.0, -depth * 0.5),
+            Vector3(width, 36.0, depth)
+        )
+        navigation_bake_complete = false
+        NavigationServer3D.bake_from_source_geometry_data_async(
+            navigation_mesh,
+            navigation_source,
+            Callable(self, "_on_navigation_bake_completed")
+        )
+        var waited_frames := 0
+        while not navigation_bake_complete and waited_frames < 3600:
+            await get_tree().process_frame
+            waited_frames += 1
+        if not navigation_bake_complete:
+            navigation_failure = "Godot navigation mesh bake timed out"
+            push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+            return
+        if navigation_mesh.get_polygon_count() <= 0:
+            navigation_failure = "Navigation mesh bake returned no walkable polygons"
+            push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+            return
+        var save_error := ResourceSaver.save(navigation_mesh, cache_path)
+        if save_error != OK:
+            navigation_failure = "Could not save the baked navigation resource: " + error_string(save_error)
+            push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+            return
+
+    if navigation_mesh.get_polygon_count() <= 0:
+        navigation_failure = "Cached navigation mesh contains no polygons"
+        push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+        return
+    navigation_region = NavigationRegion3D.new()
+    navigation_region.name = "NavigationRegion"
+    navigation_region.navigation_mesh = navigation_mesh
+    add_child(navigation_region)
+
+    var map: RID = navigation_region.get_navigation_map()
+    var map_ready := false
+    for attempt in range(12):
+        await get_tree().physics_frame
+        if map.is_valid() and NavigationServer3D.map_get_iteration_id(map) > 0:
+            map_ready = true
+            break
+    if not map_ready:
+        navigation_failure = "Baked region did not synchronise with the active navigation map"
+        push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+        return
+
+    var spawn_data: Array = world_spec.get("spawn", {}).get("position", [0.0, 0.0, 0.0])
+    var spawn_point := Vector3(float(spawn_data[0]), float(spawn_data[1]), float(spawn_data[2]))
+    var nearest_spawn := NavigationServer3D.map_get_closest_point(map, spawn_point)
+    var spawn_offset := Vector2(nearest_spawn.x - spawn_point.x, nearest_spawn.z - spawn_point.z).length()
+    if spawn_offset > 3.0:
+        navigation_failure = "World spawn is outside the generated walkable navigation surface"
+        push_error("PGF_NAVIGATION_FAILED: " + navigation_failure)
+        return
+
+    print("PGF_NAVIGATION_READY polygons=", navigation_mesh.get_polygon_count(),
+        " blockers=", navigation_blocker_count, " cached=", cached_mesh != null)
 
 func _create_floor_safety_collision() -> void:
     var floor := StaticBody3D.new()
@@ -796,6 +931,7 @@ def _assemble_movie_game_into(project_folder: Path, pipeline: Any, godot_executa
     world_spec_path = _inside(root, "environment/world-spec.json")
     copied["world_spec"] = _copy(world_spec_path, gameplay_assets / "world-spec.json")
     copied["audio_manifest"] = _copy(audio_manifest_path, gameplay_assets / "audio-manifest.json")
+    (destination / "navigation").mkdir(parents=True, exist_ok=True)
     for effect in audio_manifest.get("effects", []):
         source = _inside(audio_manifest_path.parent, str(effect["file"]))
         _copy(source, audio_assets / source.name)
@@ -983,8 +1119,13 @@ screen/immersive_mode=true
         "prop_count": len(actors_manifest.get("props", [])),
         "audio_effect_count": len(audio_manifest.get("effects", [])),
         "music_included": bool(music),
+        "navigation": {
+            "enabled": bool(json.loads(world_spec_path.read_text(encoding="utf-8")).get("navigation", {}).get("generate_walkable_surface", False)),
+            "resource": "game/navigation/world_navmesh.tres" if bool(json.loads(world_spec_path.read_text(encoding="utf-8")).get("navigation", {}).get("generate_walkable_surface", False)) else None,
+            "validation": "pending",
+        },
         "copied_artifacts": sorted(copied),
-        "runtime_bindings": ["player-controller", "actor-behaviours", "prop-interactions", "mission-director", "audio-events", "save-load", "hud"],
+        "runtime_bindings": ["player-controller", "actor-behaviours", "prop-interactions", "mission-director", "audio-events", "save-load", "hud", "navigation-region"],
         "validation": {"editor_import": "pending", "headless_runtime": "pending"},
         "requires_creator_review": True,
     }
@@ -998,6 +1139,13 @@ screen/immersive_mode=true
     functional_output = functional.stdout + "\n" + functional.stderr
     if functional.returncode != 0 or "PGF_ASSEMBLY_SMOKE_OK" not in functional_output:
         raise RuntimeError("Godot gameplay end-to-end smoke test failed:\n" + functional_output[-5000:])
+    if manifest["navigation"]["enabled"]:
+        navigation_resource = destination / "navigation" / "world_navmesh.tres"
+        if not navigation_resource.is_file() or "PGF_NAVIGATION_READY" not in functional_output:
+            raise RuntimeError("Godot navigation bake did not produce a reusable navigation resource:\n" + functional_output[-5000:])
+        manifest["navigation"]["validation"] = "baked-and-synchronised"
+    else:
+        manifest["navigation"]["validation"] = "disabled-by-world-spec"
     runtime_result = subprocess.run([godot_executable, "--headless", "--path", str(destination), "--quit-after", "90"],
                                     capture_output=True, text=True, timeout=180)
     runtime_output = runtime_result.stdout + "\n" + runtime_result.stderr
