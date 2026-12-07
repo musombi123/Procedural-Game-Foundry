@@ -48,6 +48,7 @@ var world_spec: Dictionary = {}
 var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
+signal navigation_bake_completed
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -60,6 +61,7 @@ func _ready() -> void:
     _create_terrain_collision()
     _create_environment_colliders()
     _create_floor_safety_collision()
+    await _build_navigation()
     _create_director()
     _create_player()
     _instance_actors_and_props()
@@ -175,6 +177,110 @@ func _create_environment_colliders() -> void:
         collision.shape = shape
         body.add_child(collision)
         add_child(body)
+
+
+func _build_navigation() -> void:
+    # Only approved, deterministic world-spec geometry contributes to this bake.
+    # Imported actor rigs and transient gameplay nodes are deliberately excluded.
+    var dimensions: Array = world_spec.get("dimensions", [96, 48, 96])
+    var terrain: Dictionary = world_spec.get("terrain", {})
+    var width := float(dimensions[0])
+    var depth := float(dimensions[2])
+    var segments := clampi(int(terrain.get("segments", 64)), 8, 160)
+    var amplitude := float(terrain.get("amplitude", 4.0))
+    var frequency := float(terrain.get("frequency", 0.035))
+    var vertices: Array[Vector3] = []
+    var terrain_navigation_faces := PackedVector3Array()
+    for z in range(segments + 1):
+        for x in range(segments + 1):
+            var px := (float(x) / segments - 0.5) * width
+            var pz := (float(z) / segments - 0.5) * depth
+            var height := amplitude * (sin(px * frequency) * cos(pz * frequency) * 0.55 + sin((px + pz) * frequency * 0.6) * 0.25)
+            vertices.append(Vector3(px, height, pz))
+    for z in range(segments):
+        for x in range(segments):
+            var a := z * (segments + 1) + x
+            var b := a + 1
+            var d := a + segments + 1
+            var e := d + 1
+            terrain_navigation_faces.append_array(PackedVector3Array([
+                vertices[a], vertices[d], vertices[b],
+                vertices[b], vertices[d], vertices[e]
+            ]))
+    if terrain_navigation_faces.is_empty():
+        push_error("Navigation bake aborted: approved terrain produced no triangles")
+        return
+
+    var navigation_region := NavigationRegion3D.new()
+    navigation_region.name = "GeneratedNavigationRegion"
+    var navigation_mesh := NavigationMesh.new()
+    navigation_mesh.agent_height = 1.8
+    navigation_mesh.agent_radius = 0.4
+    navigation_mesh.agent_max_climb = 0.45
+    navigation_mesh.agent_max_slope = 45.0
+    navigation_mesh.cell_size = 0.25
+    navigation_mesh.cell_height = 0.2
+    navigation_mesh.region_min_size = 2.0
+    navigation_region.navigation_mesh = navigation_mesh
+    add_child(navigation_region)
+
+    var source_geometry := NavigationMeshSourceGeometryData3D.new()
+    source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)
+
+    # Carve only static, creator-approved blockers. Props opt in explicitly so
+    # pickups and non-blocking decoration do not create accidental holes.
+    for landmark in world_spec.get("landmarks", []):
+        if not bool(landmark.get("blocks_navigation", true)):
+            continue
+        var position_data: Array = landmark.get("position", [0.0, 0.0, 0.0])
+        var footprint: Array = landmark.get("footprint", [8.0, 8.0, 8.0])
+        var half_x := maxf(float(footprint[0]) * 0.5, 0.25)
+        var half_z := maxf(float(footprint[2]) * 0.5, 0.25)
+        var obstruction := PackedVector3Array([
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) + half_z),
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) + half_z)
+        ])
+        source_geometry.add_projected_obstruction(
+            obstruction, float(position_data[1]), maxf(float(footprint[1]), 0.5), true
+        )
+    for prop in world_spec.get("props", []):
+        if not bool(prop.get("blocks_navigation", false)):
+            continue
+        var position_data: Array = prop.get("position", [0.0, 0.0, 0.0])
+        var footprint: Array = prop.get("footprint", [float(prop.get("scale", 1.0)), float(prop.get("scale", 1.0)), float(prop.get("scale", 1.0))])
+        var half_x := maxf(float(footprint[0]) * 0.5, 0.25)
+        var half_z := maxf(float(footprint[2]) * 0.5, 0.25)
+        var obstruction := PackedVector3Array([
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) - half_z),
+            Vector3(float(position_data[0]) + half_x, 0.0, float(position_data[2]) + half_z),
+            Vector3(float(position_data[0]) - half_x, 0.0, float(position_data[2]) + half_z)
+        ])
+        source_geometry.add_projected_obstruction(
+            obstruction, float(position_data[1]), maxf(float(footprint[1]), 0.5), true
+        )
+
+    NavigationServer3D.bake_from_source_geometry_data_async(
+        navigation_mesh, source_geometry, _on_navigation_bake_completed
+    )
+    await navigation_bake_completed
+    if navigation_mesh.get_polygon_count() <= 0:
+        navigation_region.queue_free()
+        push_error("Navigation bake failed: no walkable polygons were generated")
+        return
+    # Give the NavigationServer a physics frame to register the baked region.
+    await get_tree().physics_frame
+    var navigation_map: RID = get_world_3d().get_navigation_map()
+    if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
+        push_error("Navigation bake failed: generated map did not synchronise")
+        navigation_region.queue_free()
+        return
+    print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count())
+
+func _on_navigation_bake_completed() -> void:
+    navigation_bake_completed.emit()
 
 func _create_floor_safety_collision() -> void:
     var floor := StaticBody3D.new()
@@ -844,6 +950,24 @@ func _run_checks() -> void:
         return
     if game.get_node_or_null("EnvironmentAsset") == null:
         _fail("environment GLB was not instantiated")
+        return
+    var navigation_region := game.get_node_or_null("GeneratedNavigationRegion") as NavigationRegion3D
+    if navigation_region == null or navigation_region.navigation_mesh == null:
+        _fail("generated navigation region or navigation mesh missing")
+        return
+    if navigation_region.navigation_mesh.get_polygon_count() <= 0:
+        _fail("generated navigation mesh has no walkable polygons")
+        return
+    await physics_frame
+    var navigation_map: RID = game.get_world_3d().get_navigation_map()
+    if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
+        _fail("generated navigation map did not synchronise")
+        return
+    var nav_start := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(-10, 0, -10))
+    var nav_goal := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(10, 0, 10))
+    var nav_path := NavigationServer3D.map_get_path(navigation_map, nav_start, nav_goal, true)
+    if nav_path.size() < 2:
+        _fail("generated navigation map could not route between walkable test points")
         return
     if game.get_node_or_null("ActorsAndPropsAsset") == null:
         _fail("actors/props GLB was not instantiated")
