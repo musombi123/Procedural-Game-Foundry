@@ -62,7 +62,7 @@ func _objective_requirements_met(objective: Dictionary) -> bool:
         if int(progress.get(dependency_id, 0)) < int(dependency_definition.get("required_count", 1)):
             return false
     return true
-func emit_game_event(event_id: String) -> void:
+func _emit_audio_event(event_id: String) -> void:
     if _audio_events.has(event_id):
         audio_event.emit(String(_audio_events[event_id]))
 
