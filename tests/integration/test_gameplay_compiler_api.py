@@ -77,3 +77,41 @@ def test_rejects_duplicate_objective_ids(tmp_path, monkeypatch):
     spec["missions"].append({"id":"mission-2","title":"Second","description":"More","objectives":[
       {"id":"find-key","title":"Duplicate","description":"Duplicate","kind":"reach"}]})
     assert client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec).status_code == 422
+
+
+def test_compiles_optional_and_dependency_gated_objectives(tmp_path, monkeypatch):
+    pid, root = _project(tmp_path, monkeypatch)
+    spec = _spec()
+    spec["missions"][0]["objectives"].append({
+        "id": "bonus-cache", "title": "Find bonus cache",
+        "description": "Optional reward objective", "kind": "interact",
+        "target_id": "key-1", "required_count": 1,
+        "optional": True, "requires": ["find-key"]
+    })
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 200, response.text
+    output = root / "gameplay" / "revision-0"
+    compiled = json.loads((output / "gameplay.json").read_text())
+    bonus = compiled["missions"][0]["objectives"][1]
+    assert bonus["optional"] is True
+    assert bonus["requires"] == ["find-key"]
+    director = (output / "runtime" / "GameplayDirector.gd").read_text()
+    player = (output / "runtime" / "PlayerController.gd").read_text()
+    assert "_objective_requirements_met" in director
+    assert 'bool(objective.get("optional", false))' in director
+    assert '_try_interact()' in player and '_try_attack()' in player
+    assert 'director.save_progress()' in player
+
+
+def test_rejects_objective_dependency_cycles(tmp_path, monkeypatch):
+    pid, root = _project(tmp_path, monkeypatch)
+    spec = _spec()
+    spec["missions"][0]["objectives"][0]["requires"] = ["follow-up"]
+    spec["missions"][0]["objectives"].append({
+        "id": "follow-up", "title": "Follow up",
+        "description": "Must not cycle", "kind": "reach",
+        "requires": ["find-key"]
+    })
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/gameplay/compile", json=spec)
+    assert response.status_code == 422
+    assert "dependency cycle" in response.text.lower()
