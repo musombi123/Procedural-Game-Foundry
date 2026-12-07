@@ -1,5 +1,5 @@
 import json
-import struct
+import pytest
 import wave
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -166,3 +166,89 @@ def test_generated_actor_uses_navigation_agent_with_safe_fallback():
     assert "navigation_agent.get_next_path_position()" in source
     assert "No baked/registered navigation map" in source
     assert "func _navigate_toward(" in source
+
+
+def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
+    from core.movie_pipeline.assembly import _runtime_main
+
+    source = _runtime_main()
+    assert "_build_navigation()" in source
+    assert "NavigationRegion3D.new()" in source
+    assert "NavigationMeshSourceGeometryData3D.new()" in source
+    assert "bake_from_source_geometry_data_async" in source
+    assert "await _build_navigation()" in source
+    assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
+    assert "add_projected_obstruction" in source
+    assert "landmark.get(\"footprint\", [8.0, 8.0, 8.0])" in source
+    assert "navigation_mesh.get_polygon_count() <= 0" in source
+    assert "map_get_iteration_id(navigation_map)" in source
+    assert "map_get_path(navigation_map, nav_start, nav_goal, true)" in source
+    assert "NavigationSmokeNPC_A" in source
+    assert "NavigationSmokeNPC_B" in source
+    assert "independent patrol targets" in source
+    assert "PGF_NAVIGATION_BAKE_OK" in source
+    assert 'actor_config["navigation_enabled"] = navigation_bake_succeeded' in source
+    assert "for config in gameplay.get(\"actor_behaviours\", [])" in source
+    assert "rig.call(\"configure\", actor_config, player, director)" in source
+
+
+def test_generated_actor_supports_creator_patrol_waypoints_and_guard_zones():
+    from core.movie_pipeline.assembly import _actor_script
+
+    source = _actor_script()
+    assert "patrol_waypoints: Array[Vector3]" in source
+    assert "patrol_waypoint_index" in source
+    assert "config.get(\"guard_zone\", {})" in source
+    assert "guard_offset.length() <= guard_radius" in source
+    assert "waypoint_offset.length() <= 0.6" in source
+    assert '"guard":\n            _set_state(State.GUARD)\n            if not patrol_waypoints.is_empty():\n                _patrol(delta)' in source
+    assert "_navigate_toward(destination, delta)" in source
+    assert "navigation_enabled := true" in source
+    assert "if not navigation_enabled or not is_instance_valid(navigation_agent)" in source
+    assert "navigation_target.distance_to(destination) > 0.5" in source
+    assert "_move_toward(next_position, delta, true)" in source
+    assert "follow_navigation_height" in source
+
+
+def test_gameplay_compiler_accepts_valid_navigation_authoring(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "behaviour": "guard",
+            "patrol_waypoints": [[0, 0, 0], [4, 0, 4]],
+            "guard_zone": {"center": [2, 0, 2], "radius": 12},
+            "patrol_radius": 5,
+        }],
+    }
+    manifest = compile_gameplay(tmp_path, spec, {"effects": []})
+    assert manifest["actor_behaviour_count"] == 1
+    compiled = json.loads((tmp_path / "gameplay.json").read_text(encoding="utf-8"))
+    assert compiled["actor_behaviours"][0]["patrol_waypoints"][1] == [4, 0, 4]
+
+
+def test_gameplay_compiler_rejects_invalid_navigation_authoring(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "patrol_waypoints": [[0, float("nan"), 2]],
+            "guard_zone": {"center": [0, 0, 0], "radius": 12},
+        }],
+    }
+    with pytest.raises(ValueError, match="finite numbers"):
+        compile_gameplay(tmp_path, spec, {"effects": []})
+
+
+def test_gameplay_compiler_rejects_patrol_route_outside_guard_zone(tmp_path):
+    spec = {
+        "missions": [],
+        "actor_behaviours": [{
+            "actor_id": "guard-1",
+            "behaviour": "guard",
+            "patrol_waypoints": [[8, 0, 0]],
+            "guard_zone": {"center": [0, 0, 0], "radius": 5},
+        }],
+    }
+    with pytest.raises(ValueError, match="lies outside its guard zone"):
+        compile_gameplay(tmp_path, spec, {"effects": []})
