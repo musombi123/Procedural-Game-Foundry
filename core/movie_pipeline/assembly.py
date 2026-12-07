@@ -957,6 +957,17 @@ func _run_checks() -> void:
     if navigation_region.navigation_mesh.get_polygon_count() <= 0:
         _fail("generated navigation mesh has no walkable polygons")
         return
+    await physics_frame
+    var navigation_map := game.get_world_3d().get_navigation_map()
+    if not navigation_map.is_valid() or NavigationServer3D.map_get_iteration_id(navigation_map) <= 0:
+        _fail("generated navigation map did not synchronise")
+        return
+    var nav_start := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(-10, 0, -10))
+    var nav_goal := NavigationServer3D.map_get_closest_point(navigation_map, Vector3(10, 0, 10))
+    var nav_path := NavigationServer3D.map_get_path(navigation_map, nav_start, nav_goal, true)
+    if nav_path.size() < 2:
+        _fail("generated navigation map could not route between walkable test points")
+        return
     if game.get_node_or_null("ActorsAndPropsAsset") == null:
         _fail("actors/props GLB was not instantiated")
         return
