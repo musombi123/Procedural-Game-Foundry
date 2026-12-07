@@ -661,6 +661,14 @@ var navigation_agent: NavigationAgent3D
 # Keep the authored spawn location separate from the rig's movement offset.
 var spawn_origin := Vector3.ZERO
 var patrol_radius := 3.0
+var patrol_waypoints: Array[Vector3] = []
+var patrol_waypoint_index := 0
+var patrol_route_valid := true
+var has_guard_zone := false
+var guard_zone_center := Vector3.ZERO
+var guard_zone_radius := 10.0
+var guard_zone_valid := true
+var _has_navigation_target := false
 var attack_cooldown_duration := 1.2
 var attack_cooldown := 0.0
 var lost_target_grace := 2.5
@@ -679,14 +687,59 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     director = gameplay_director
     navigation_agent = NavigationAgent3D.new()
     navigation_agent.name = "NavigationAgent"
-    navigation_agent.path_desired_distance = 0.5
-    navigation_agent.target_desired_distance = maxf(attack_range * 0.8, 0.8)
+    navigation_agent.path_desired_distance = 0.35
+    navigation_agent.target_desired_distance = 0.45
     navigation_agent.radius = 0.45
+    navigation_agent.height = 1.8
     add_child(navigation_agent)
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
         spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
     _patrol_phase = float(abs(actor_id.hash()) % 628) / 100.0
+
+    var waypoint_data: Array = config.get("patrol_waypoints", [])
+    for waypoint in waypoint_data:
+        if typeof(waypoint) != TYPE_DICTIONARY:
+            patrol_route_valid = false
+            continue
+        var point_data: Array = waypoint.get("position", [])
+        if point_data.size() < 3:
+            patrol_route_valid = false
+            continue
+        var point := Vector3(float(point_data[0]), float(point_data[1]), float(point_data[2]))
+        if _navigation_map_ready():
+            var snapped := NavigationServer3D.map_get_closest_point(navigation_agent.get_navigation_map(), point)
+            var horizontal_offset := Vector2(snapped.x - point.x, snapped.z - point.z).length()
+            if horizontal_offset > 2.5:
+                patrol_route_valid = false
+                push_warning("Patrol waypoint is outside walkable space for actor: " + actor_id)
+                continue
+            point = snapped
+        patrol_waypoints.append(point)
+    if not waypoint_data.is_empty() and patrol_waypoints.size() < 2:
+        patrol_route_valid = false
+        push_warning("Patrol route requires at least two walkable waypoints for actor: " + actor_id)
+
+    var zone_data: Dictionary = config.get("guard_zone", {})
+    if not zone_data.is_empty():
+        var center_data: Array = zone_data.get("center", [])
+        if center_data.size() >= 3:
+            var center := Vector3(float(center_data[0]), float(center_data[1]), float(center_data[2]))
+            guard_zone_radius = clampf(float(zone_data.get("radius", 10.0)), 2.0, 128.0)
+            if _navigation_map_ready():
+                var snapped_center := NavigationServer3D.map_get_closest_point(navigation_agent.get_navigation_map(), center)
+                var center_offset := Vector2(snapped_center.x - center.x, snapped_center.z - center.z).length()
+                if center_offset > 2.5:
+                    guard_zone_valid = false
+                    push_warning("Guard zone center is outside walkable space for actor: " + actor_id)
+                else:
+                    center = snapped_center
+            guard_zone_center = center
+            has_guard_zone = guard_zone_valid
+        else:
+            guard_zone_valid = false
+            push_warning("Guard zone requires a three-component center for actor: " + actor_id)
+
     match behaviour:
         "patrol":
             _set_state(State.PATROL)
@@ -710,7 +763,11 @@ func _physics_process(delta: float) -> void:
     var offset := target.global_position - actor_world_position
     offset.y = 0.0
     var distance := offset.length()
-    var can_detect := detection_range > 0.0 and distance <= detection_range
+    var inside_guard_zone := not has_guard_zone or Vector2(
+        target.global_position.x - guard_zone_center.x,
+        target.global_position.z - guard_zone_center.z
+    ).length() <= guard_zone_radius
+    var can_detect := detection_range > 0.0 and distance <= detection_range and inside_guard_zone
 
     if behaviour == "idle":
         _set_state(State.IDLE)
@@ -781,8 +838,10 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
     if not is_instance_valid(navigation_agent):
         _move_toward(destination, delta)
         return
-    navigation_agent.target_position = destination
     if _navigation_map_ready():
+        if not _has_navigation_target or navigation_agent.target_position.distance_to(destination) > 0.5:
+            navigation_agent.target_position = destination
+            _has_navigation_target = true
         var next_position := navigation_agent.get_next_path_position()
         if navigation_agent.is_navigation_finished():
             # The map is authoritative: do not bypass a missing/finished path with direct steering.
@@ -806,14 +865,30 @@ func _move_toward(destination: Vector3, delta: float) -> void:
     look_at(global_position + direction, Vector3.UP)
 
 func _patrol(delta: float) -> void:
+    if patrol_waypoints.size() >= 2:
+        if not patrol_route_valid:
+            return
+        var destination := patrol_waypoints[patrol_waypoint_index]
+        var offset := destination - global_position
+        offset.y = 0.0
+        if offset.length() <= 0.65:
+            patrol_waypoint_index = (patrol_waypoint_index + 1) % patrol_waypoints.size()
+            _has_navigation_target = false
+            return
+        _navigate_toward(destination, delta)
+        return
     var phase := Time.get_ticks_msec() / 1800.0 + _patrol_phase
     var destination := spawn_origin + Vector3(cos(phase) * patrol_radius, 0.0, sin(phase) * patrol_radius)
     _move_toward(destination, delta)
 
 func _return_to_post(delta: float) -> void:
-    var current_world := global_position
-    if current_world.distance_to(spawn_origin) > 0.35:
-        _navigate_toward(spawn_origin, delta)
+    if not guard_zone_valid:
+        return
+    var post := guard_zone_center if has_guard_zone else spawn_origin
+    var offset := global_position - post
+    offset.y = 0.0
+    if offset.length() > 0.35:
+        _navigate_toward(post, delta)
 
 func _attack_target() -> void:
     if attack_cooldown > 0.0 or not is_instance_valid(director):
