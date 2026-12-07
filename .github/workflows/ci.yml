@@ -2,6 +2,7 @@ name: PGF CI
 on:
   push:
     branches: [main, "feat/**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 jobs:
@@ -106,6 +107,24 @@ jobs:
     needs: [blender-godot-integration]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve deterministic release version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            if [[ ! "$TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+              echo "Release tags must use vMAJOR.MINOR.PATCH (received: $TAG)" >&2
+              exit 1
+            fi
+            VERSION="${TAG#v}"
+          else
+            TAG=""
+            VERSION="0.0.0-dev+${GITHUB_SHA:0:12}"
+          fi
+          echo "NEXORA_RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "NEXORA_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -156,6 +175,8 @@ jobs:
         env:
           EXPORT_PROJECT: ${{ runner.temp }}/nexora-export-game
           GIT_COMMIT: ${{ github.sha }}
+          NEXORA_RELEASE_VERSION: ${{ env.NEXORA_RELEASE_VERSION }}
+          NEXORA_RELEASE_TAG: ${{ env.NEXORA_RELEASE_TAG }}
         run: |
           python - <<'PY'
           import hashlib, json, os, platform, subprocess
@@ -192,7 +213,9 @@ jobs:
           except Exception as exc:
               java_version = f"unavailable: {exc}"
           payload = {
-              "schema_version": "1.0",
+              "schema_version": "1.1",
+              "release_version": os.environ["NEXORA_RELEASE_VERSION"],
+              "release_tag": os.environ.get("NEXORA_RELEASE_TAG") or None,
               "git_commit": os.environ["GIT_COMMIT"],
               "source_toolchain": source_toolchain,
               "export_toolchain": {
