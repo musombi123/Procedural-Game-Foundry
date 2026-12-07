@@ -164,3 +164,19 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "navigation_mesh.get_polygon_count() <= 0" in source
     assert "map_get_iteration_id(navigation_map)" in source
     assert "var navigation_map: RID =" in source
+
+
+def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
+    from core.movie_pipeline.assembly import _actor_script, _runtime_main
+
+    actor_source = _actor_script()
+    runtime_source = _runtime_main()
+    assert 'config.get("patrol_waypoints", [])' in actor_source
+    assert 'config.get("guard_zone", {})' in actor_source
+    assert "func _patrol(delta: float)" in actor_source
+    assert "patrol_waypoint_index" in actor_source
+    assert "guard_zone_center" in actor_source
+    assert 'actor_descriptor.get("patrol_waypoints"' in runtime_source
+    assert 'actor_descriptor.get("guard_zone"' in runtime_source
+    assert "NavigationSmokeNPC_A" in runtime_source
+    assert "NavigationSmokeNPC_B" in runtime_source
