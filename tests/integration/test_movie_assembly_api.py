@@ -161,6 +161,8 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "source_geometry.add_faces(terrain_navigation_faces, Transform3D.IDENTITY)" in source
     assert "add_projected_obstruction" in source
     assert "navigation_mesh.get_polygon_count() <= 0" in source
+    assert "map_get_iteration_id(navigation_map)" in source
+    assert "map_get_path(navigation_map, nav_start, nav_goal, true)" in source
     assert "PGF_NAVIGATION_BAKE_OK" in source
     assert "for config in gameplay.get(\"actor_behaviours\", [])" in source
     assert "rig.call(\"configure\", actor_config, player, director)" in source
