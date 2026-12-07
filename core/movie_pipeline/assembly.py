@@ -48,7 +48,7 @@ var world_spec: Dictionary = {}
 var audio_players: Dictionary = {}
 var player: CharacterBody3D
 var director: Node
-signal navigation_bake_completed
+var navigation_bake_finished := false
 
 func _ready() -> void:
     gameplay = _read_json("res://gameplay/gameplay.json")
@@ -262,10 +262,12 @@ func _build_navigation() -> void:
             obstruction, float(position_data[1]), maxf(float(footprint[1]), 0.5), true
         )
 
+    navigation_bake_finished = false
     NavigationServer3D.bake_from_source_geometry_data_async(
         navigation_mesh, source_geometry, _on_navigation_bake_completed
     )
-    await navigation_bake_completed
+    while not navigation_bake_finished:
+        await get_tree().process_frame
     if navigation_mesh.get_polygon_count() <= 0:
         navigation_region.queue_free()
         push_error("Navigation bake failed: no walkable polygons were generated")
@@ -280,7 +282,7 @@ func _build_navigation() -> void:
     print("PGF_NAVIGATION_BAKE_OK polygons=", navigation_mesh.get_polygon_count())
 
 func _on_navigation_bake_completed() -> void:
-    navigation_bake_completed.emit()
+    navigation_bake_finished = true
 
 func _create_floor_safety_collision() -> void:
     var floor := StaticBody3D.new()
