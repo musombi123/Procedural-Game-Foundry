@@ -184,6 +184,8 @@ def test_generated_navigation_builder_uses_terrain_and_carves_world_obstacles():
     assert "navigation_mesh.get_polygon_count() <= 0" in source
     assert "map_get_iteration_id(navigation_map)" in source
     assert "var navigation_map: RID =" in source
+    assert source.count("func _build_navigation() -> void:") == 1
+    assert source.count("func _on_navigation_bake_completed() -> void:") == 1
 
 
 def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
@@ -198,6 +200,11 @@ def test_generated_npc_runtime_uses_creator_patrol_waypoints_and_guard_zones():
     assert "guard_zone_center" in actor_source
     assert "func _guard_zone(delta: float)" in actor_source
     assert "guard_zone_radius * 0.9" in actor_source
+    assert actor_source.count("var patrol_waypoints: Array[Vector3] = []") == 1
+    assert actor_source.count("var patrol_waypoint_index := 0") == 1
+    assert "guard_post" not in actor_source
+    assert "guard_radius" not in actor_source
+    assert 'if behaviour == "guard" and guard_zone_radius > 0.0:' in actor_source
     assert 'actor_descriptor.get("patrol_waypoints"' in runtime_source
     assert 'actor_descriptor.get("guard_zone"' in runtime_source
     assert "NavigationSmokeNPC_A" in runtime_source
