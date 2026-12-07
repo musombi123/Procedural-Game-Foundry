@@ -112,6 +112,40 @@ def test_assembly_copies_assets_wires_runtime_and_enters_review(tmp_path, monkey
     assert download.status_code == 200
     assert download.headers["content-type"].startswith("application/zip")
 
+def test_assembly_download_rejects_symlinked_files(tmp_path, monkeypatch):
+    import zipfile
+
+    pid, folder, _root = _fixture(tmp_path, monkeypatch)
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/assembly/build")
+    assert response.status_code == 200, response.text
+
+    outside_secret = tmp_path / "outside-secret.txt"
+    outside_secret.write_text("must never enter a creator game archive", encoding="utf-8")
+    linked_file = folder / "game" / "assets" / "external-secret.txt"
+    linked_file.symlink_to(outside_secret)
+
+    download = client.get(f"/api/projects/{pid}/movie-pipeline/assembly/download")
+    assert download.status_code == 409
+    assert "symbolic link" in download.json()["detail"].lower()
+    assert not (folder / "assembled-game.zip").exists()
+    assert not list(folder.glob(".assembled-game-*.zip"))
+
+
+def test_assembly_download_rejects_symlinked_game_directory(tmp_path, monkeypatch):
+    pid, folder, _root = _fixture(tmp_path, monkeypatch)
+    response = client.post(f"/api/projects/{pid}/movie-pipeline/assembly/build")
+    assert response.status_code == 200, response.text
+
+    game = folder / "game"
+    moved_game = folder / "game-original"
+    game.rename(moved_game)
+    game.symlink_to(moved_game, target_is_directory=True)
+
+    download = client.get(f"/api/projects/{pid}/movie-pipeline/assembly/download")
+    assert download.status_code == 409
+    assert "safe local directory" in download.json()["detail"].lower()
+
+
 def test_assembly_rejects_manifest_path_traversal(tmp_path, monkeypatch):
     pid, folder, root = _fixture(tmp_path, monkeypatch)
     manifest = root / "audio/revision-0/audio-manifest.json"
