@@ -46,7 +46,7 @@ def _project(root: Path) -> Path:
     for relative in files:
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("", encoding="utf-8")
+        path.write_text("# valid fixture script\n", encoding="utf-8")
 
     (root / "project.godot").write_text(
         '[application]\nrun/main_scene="res://main.tscn"\n',
@@ -102,7 +102,7 @@ def _project(root: Path) -> Path:
 def test_complete_assembled_game_passes_static_release_gate(tmp_path):
     report = validate_assembled_game(_project(tmp_path / "game"))
 
-    assert report["valid"] is True, report
+    assert report["valid"] is True, json.dumps([c for c in report["checks"] if c["status"] != "passed"], indent=2)
     assert report["status"] == "passed"
     assert {item["id"] for item in report["checks"]} == {
         "required_artifacts",
