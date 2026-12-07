@@ -22,11 +22,21 @@ def build_world_spec(story: dict[str, Any], *, seed: int | None = None) -> dict[
                           "collision": True, "navigation_blocker": True})
     props = []
     count = max(24, dimensions // 2)
+    spawn_clear_radius = 6.0
     for i in range(count):
-        x, z = rng.uniform(-dimensions/2, dimensions/2), rng.uniform(-dimensions/2, dimensions/2)
+        scale = round(rng.uniform(.6, 1.8), 2)
+        # Keep the player spawn and initial navigation coverage clear of large scatter blockers.
+        minimum_clearance = spawn_clear_radius + scale * 2.5
+        x, z = dimensions * 0.35, dimensions * -0.35
+        for _attempt in range(64):
+            candidate_x = rng.uniform(-dimensions/2, dimensions/2)
+            candidate_z = rng.uniform(-dimensions/2, dimensions/2)
+            if math.hypot(candidate_x, candidate_z) >= minimum_clearance:
+                x, z = candidate_x, candidate_z
+                break
         props.append({"id": f"prop-{i+1}", "geometry": rng.choice(["rock", "tree", "crate"]),
-                      "position": [round(x,2), 0, round(z,2)], "scale": round(rng.uniform(.6, 1.8), 2),
-                      "collision": True})
+                      "position": [round(x,2), 0, round(z,2)], "scale": scale,
+                      "collision": True, "navigation_blocker": True})
     return {"schema_version":"1.0", "generator":"pgf-deterministic-world-v1", "seed":world_seed,
             "dimensions":[dimensions, 48, dimensions], "coordinate_system":"right-handed-y-up",
             "terrain":{"type":"heightfield_mesh", "segments":64 if dimensions <= 96 else 128,
