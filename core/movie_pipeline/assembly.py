@@ -700,6 +700,8 @@ func configure(config: Dictionary, player: Node3D, gameplay_director: Node) -> v
     var origin_data: Array = config.get("origin", [0.0, 0.0, 0.0])
     if origin_data.size() >= 3:
         spawn_origin = Vector3(float(origin_data[0]), float(origin_data[1]), float(origin_data[2]))
+    # The imported Blender rig remains at its origin; offset its navigation proxy to the authored spawn.
+    navigation_agent.position = spawn_origin
     _patrol_phase = float(abs(actor_id.hash()) % 628) / 100.0
 
     var waypoint_data: Array = config.get("patrol_waypoints", [])
@@ -764,7 +766,7 @@ func _physics_process(delta: float) -> void:
         _set_state(State.IDLE)
         return
 
-    var actor_world_position := global_position
+    var actor_world_position := _actor_navigation_position()
     var offset := target.global_position - actor_world_position
     offset.y = 0.0
     var distance := offset.length()
@@ -804,7 +806,7 @@ func _physics_process(delta: float) -> void:
         "chase", "attack":
             if state == State.RETURN:
                 _return_to_post(delta)
-                if global_position.distance_to(spawn_origin) <= 0.35:
+                if _actor_navigation_position().distance_to(spawn_origin) <= 0.35:
                     # Remain in RETURN at the post until the player is detected again.
                     lost_target_timer = lost_target_grace
         _:
@@ -829,6 +831,11 @@ func _state_name(value: State) -> String:
         State.DEAD: return "dead"
     return "unknown"
 
+func _actor_navigation_position() -> Vector3:
+    if is_instance_valid(navigation_agent):
+        return navigation_agent.global_position
+    return global_position + spawn_origin
+
 func _navigation_map_ready() -> bool:
     if not is_instance_valid(navigation_agent) or not navigation_agent.is_inside_tree():
         return false
@@ -851,7 +858,7 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
         if navigation_agent.is_navigation_finished():
             # The map is authoritative: do not bypass a missing/finished path with direct steering.
             return
-        if next_position.distance_to(global_position) > 0.1:
+        if next_position.distance_to(_actor_navigation_position()) > 0.1:
             _move_toward(next_position, delta)
         return
     # No baked/registered navigation map: retain the bounded legacy steering fallback.
@@ -860,7 +867,7 @@ func _navigate_toward(destination: Vector3, delta: float) -> void:
 func _move_toward(destination: Vector3, delta: float) -> void:
     if move_speed <= 0.0:
         return
-    var current_world := global_position
+    var current_world := _actor_navigation_position()
     var direction := destination - current_world
     direction.y = 0.0
     if direction.length_squared() < 0.01:
@@ -874,7 +881,7 @@ func _patrol(delta: float) -> void:
         if not patrol_route_valid:
             return
         var destination := patrol_waypoints[patrol_waypoint_index]
-        var offset := destination - global_position
+        var offset := destination - _actor_navigation_position()
         offset.y = 0.0
         if offset.length() <= 0.65:
             patrol_waypoint_index = (patrol_waypoint_index + 1) % patrol_waypoints.size()
@@ -890,7 +897,7 @@ func _return_to_post(delta: float) -> void:
     if not guard_zone_valid:
         return
     var post := guard_zone_center if has_guard_zone else spawn_origin
-    var offset := global_position - post
+    var offset := _actor_navigation_position() - post
     offset.y = 0.0
     if offset.length() > 0.35:
         _navigate_toward(post, delta)
