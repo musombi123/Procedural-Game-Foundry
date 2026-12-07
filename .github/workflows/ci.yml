@@ -64,12 +64,42 @@ jobs:
         env:
           NEXORA_EXPORT_PROJECT_DIR: ${{ runner.temp }}/nexora-export-game
         run: pytest -q tests/integration/test_blender_to_godot.py
+      - name: Record source toolchain provenance
+        env:
+          EXPORT_PROJECT: ${{ runner.temp }}/nexora-export-game
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          mkdir -p "${{ runner.temp }}/nexora-source-provenance"
+          python - <<'PY'
+          import json, os, platform, subprocess
+          from pathlib import Path
+          def version(command):
+              try:
+                  return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT).splitlines()[0]
+              except Exception as exc:
+                  return f"unavailable: {exc}"
+          payload = {
+              "git_commit": os.environ["GIT_COMMIT"],
+              "python": platform.python_version(),
+              "blender": version(["blender", "--version"]),
+              "godot": version(["godot", "--version"]),
+          }
+          Path("${{ runner.temp }}/nexora-source-provenance/source-toolchain.json").write_text(
+              json.dumps(payload, indent=2) + "\\n", encoding="utf-8"
+          )
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: nexora-export-project
           path: ${{ runner.temp }}/nexora-export-game
           if-no-files-found: error
           retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexora-source-toolchain-provenance
+          path: ${{ runner.temp }}/nexora-source-provenance/source-toolchain.json
+          if-no-files-found: error
+          retention-days: 14
 
   native-exports:
     runs-on: ubuntu-latest
@@ -94,6 +124,10 @@ jobs:
         with:
           name: nexora-export-project
           path: ${{ runner.temp }}/nexora-export-game
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexora-source-toolchain-provenance
+          path: ${{ runner.temp }}/nexora-source-provenance
       - name: Configure Godot Android export environment
         run: |
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
@@ -118,6 +152,80 @@ jobs:
           mkdir -p "${{ runner.temp }}/nexora-export-game/build/android"
           godot --verbose --headless --path "${{ runner.temp }}/nexora-export-game" --export-debug "Android" "${{ runner.temp }}/nexora-export-game/build/android/NexoraFoundry-debug.apk"
           test -s "${{ runner.temp }}/nexora-export-game/build/android/NexoraFoundry-debug.apk"
+      - name: Generate reproducible build provenance and checksums
+        env:
+          EXPORT_PROJECT: ${{ runner.temp }}/nexora-export-game
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, platform, subprocess
+          from pathlib import Path
+          root = Path(os.environ["EXPORT_PROJECT"])
+          build = root / "build"
+          provenance_dir = build / "provenance"
+          provenance_dir.mkdir(parents=True, exist_ok=True)
+          outputs = [
+              build / "linux" / "NexoraFoundry.x86_64",
+              build / "android" / "NexoraFoundry-debug.apk",
+          ]
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+          manifest_path = root / "assembly-manifest.json"
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          assets = []
+          for path in sorted((root / "assets").rglob("*")):
+              if path.is_file():
+                  assets.append({
+                      "path": path.relative_to(root).as_posix(),
+                      "size_bytes": path.stat().st_size,
+                      "sha256": digest(path),
+                  })
+          source_toolchain = json.loads(
+              (Path(os.environ["EXPORT_PROJECT"]).parent / "nexora-source-provenance" / "source-toolchain.json").read_text(encoding="utf-8")
+          )
+          try:
+              java_version = subprocess.check_output(["java", "-version"], text=True, stderr=subprocess.STDOUT).splitlines()[0]
+          except Exception as exc:
+              java_version = f"unavailable: {exc}"
+          payload = {
+              "schema_version": "1.0",
+              "git_commit": os.environ["GIT_COMMIT"],
+              "source_toolchain": source_toolchain,
+              "export_toolchain": {
+                  "godot": subprocess.check_output(["godot", "--version"], text=True).strip(),
+                  "java": java_version,
+                  "python": platform.python_version(),
+                  "android_platform": "android-35",
+                  "android_build_tools": "35.0.0",
+                  "android_ndk": "28.2.13676358",
+              },
+              "assembly_manifest": {
+                  "path": "assembly-manifest.json",
+                  "sha256": digest(manifest_path),
+                  "content": manifest,
+              },
+              "assets": assets,
+              "exports": [
+                  {
+                      "path": path.relative_to(root).as_posix(),
+                      "size_bytes": path.stat().st_size,
+                      "sha256": digest(path),
+                  }
+                  for path in outputs
+              ],
+          }
+          (provenance_dir / "build-provenance.json").write_text(
+              json.dumps(payload, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+          )
+          (provenance_dir / "SHA256SUMS").write_text(
+              "".join(f"{item['sha256']}  {item['path']}\\n" for item in payload["exports"]),
+              encoding="utf-8",
+          )
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: nexora-foundry-native-builds
