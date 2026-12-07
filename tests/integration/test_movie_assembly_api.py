@@ -133,3 +133,16 @@ def test_generated_actor_runtime_has_explicit_npc_state_machine():
         assert capability in source
     assert "director.advance_objective" in source
     assert "func _process(" not in source
+
+
+def test_generated_actor_uses_navigation_agent_with_safe_fallback():
+    """NPCs use registered Godot navigation maps without breaking map-less projects."""
+    from core.movie_pipeline.assembly import _actor_script
+
+    source = _actor_script()
+    assert "NavigationAgent3D.new()" in source
+    assert "navigation_agent.target_position = destination" in source
+    assert "NavigationServer3D.map_get_iteration_id(map) > 0" in source
+    assert "navigation_agent.get_next_path_position()" in source
+    assert "No baked/registered navigation map" in source
+    assert "func _navigate_toward(" in source
