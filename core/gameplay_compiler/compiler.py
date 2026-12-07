@@ -306,6 +306,14 @@ def _validate_actor_navigation_config(spec: dict[str, Any]) -> None:
                 radius = guard_zone["radius"]
                 if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(float(radius)) or not 0.0 <= float(radius) <= 500.0:
                     raise ValueError(f"actor_behaviours[{index}].guard_zone.radius must be between 0 and 500")
+                center = guard_zone.get("center")
+                if center is not None and float(radius) > 0.0:
+                    for waypoint_index, waypoint in enumerate(waypoints):
+                        distance = math.hypot(float(waypoint[0]) - float(center[0]), float(waypoint[2]) - float(center[2]))
+                        if distance > float(radius):
+                            raise ValueError(
+                                f"actor_behaviours[{index}].patrol_waypoints[{waypoint_index}] lies outside its guard zone"
+                            )
 
 
 def compile_gameplay(output_dir: Path, spec: dict[str, Any], audio_manifest: dict[str, Any]) -> dict[str, Any]:
