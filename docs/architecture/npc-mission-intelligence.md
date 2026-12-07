@@ -16,12 +16,16 @@ The assembled runtime now creates a `NavigationRegion3D` from the approved proce
 
 The bake is intentionally limited to the generated terrain and explicit world-spec blockers. Imported GLB geometry is not automatically treated as walkable or blocking; asset-level navigation tagging and mesh-aware static geometry parsing remain a future extension. Runtime bake cost on large worlds and obstacle fidelity still require profiling and visual review.
 
+## Creator-authored patrol routes and guard zones
+
+Actor descriptors may provide `patrol_waypoints` as ordered world-space `[x, y, z]` positions and `guard_zone` as `{ "center": [x, y, z], "radius": number }`. The assembler transfers these declarative fields into the fixed actor runtime. Patrol NPCs follow the ordered waypoints through their NavigationAgent3D and wrap to the next waypoint; actors without authored waypoints retain the deterministic spawn-area patrol. Guard NPCs return to the configured guard-zone center (or their spawn position when no zone is supplied). Runtime movement remains bounded by the baked navigation mesh when a valid map is registered.
+
 ## Remaining Phase 5 work
 
-1. Add creator-authored patrol waypoints, guard zones and route validation.
+1. Add route validation that confirms authored patrol points and guard-zone centers are on reachable walkable polygons before assembly approval.
 2. Add dialogue definitions, interaction routing and conversation state.
 3. Add mission reward/failure rules and checkpoint/death/respawn integration.
-4. Expand headless and device playtests for obstacle clearance, multi-NPC path following, perception, combat, defeat progression and performance.
+4. Expand device playtests for obstacle clearance, multi-NPC movement/avoidance, perception, combat, defeat progression and performance.
 
 ## Safety and execution boundary
 
