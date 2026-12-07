@@ -204,7 +204,9 @@ def register_gameplay_routes(app, manager_provider):
               "audio_events":str((output_dir / "audio-events.json").relative_to(folder)),
               "runtime_files":[str((output_dir / item).relative_to(folder)) for item in manifest["runtime_files"]],
               "mission_count":manifest["mission_count"],"objective_count":manifest["objective_count"],
-              "audio_binding_count":manifest["audio_binding_count"],"requires_creator_review":True}
+              "audio_binding_count":manifest["audio_binding_count"],
+              "patrol_waypoint_count":manifest["patrol_waypoint_count"],
+              "guard_zone_count":manifest["guard_zone_count"],"requires_creator_review":True}
             reviewed = store.mark_review(StageId.GAMEPLAY, output, "Gameplay systems compiled; test controls, objectives, interactions, save/load and event audio before approval")
         except Exception as exc:
             current = store.load()
@@ -216,5 +218,7 @@ def register_gameplay_routes(app, manager_provider):
             raise HTTPException(500, "Gameplay compilation failed: " + str(exc)) from exc
         return {"compiled":True,"stage":next(item.model_dump(mode="json") for item in reviewed.stages if item.stage == StageId.GAMEPLAY),
           "manifest":output["manifest"],"gameplay_spec":output["gameplay_spec"],"audio_events":output["audio_events"],"mission_count":manifest["mission_count"],"objective_count":manifest["objective_count"],
-          "runtime_files":output["runtime_files"],"audio_binding_count":manifest["audio_binding_count"],"requires_creator_review":True}
+          "runtime_files":output["runtime_files"],"audio_binding_count":manifest["audio_binding_count"],
+          "patrol_waypoint_count":manifest["patrol_waypoint_count"],"guard_zone_count":manifest["guard_zone_count"],
+          "requires_creator_review":True}
     app.include_router(router)
