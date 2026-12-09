@@ -16,7 +16,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from core.nexora_workspace.db import get_connection, release_connection
 
@@ -79,6 +79,12 @@ class FoundryWorkEvent(BaseModel):
     @classmethod
     def clean_note(cls, value: str) -> str:
         return value.strip()
+
+    @model_validator(mode="after")
+    def submitted_work_must_include_evidence(self):
+        if self.event_type == "work_submitted" and not self.evidence_refs:
+            raise ValueError("A submitted work event requires at least one evidence reference.")
+        return self
 
 
 def _secret() -> bytes:
