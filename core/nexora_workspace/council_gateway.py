@@ -163,7 +163,7 @@ async def receive_council_assignment(request: Request):
         _ensure_schema(conn)
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT payload FROM nexora_council_assignments WHERE assignment_ref = %s",
+                "SELECT payload, status FROM nexora_council_assignments WHERE assignment_ref = %s",
                 (payload.assignment_ref,),
             )
             existing = cur.fetchone()
@@ -174,7 +174,7 @@ async def receive_council_assignment(request: Request):
                 if stored != data:
                     raise HTTPException(409, "Assignment reference already exists with different content.")
                 conn.commit()
-                return {"assignment_ref": payload.assignment_ref, "status": "queued", "duplicate": True}
+                return {"assignment_ref": payload.assignment_ref, "status": existing[1], "duplicate": True}
             cur.execute(
                 """INSERT INTO nexora_council_assignments
                    (assignment_ref, responsibility_ref, responsibility_version, status, payload)
@@ -250,6 +250,13 @@ async def record_foundry_work_event(assignment_ref: str, request: Request):
             if not assignment:
                 raise HTTPException(404, "Council assignment not found.")
             resulting_status = _ALLOWED_EVENTS[event.event_type]
+            cur.execute(
+                "SELECT assignment_ref FROM nexora_council_work_events WHERE event_id = %s",
+                (event.event_id,),
+            )
+            prior = cur.fetchone()
+            if prior and prior[0] != assignment_ref:
+                raise HTTPException(409, "Event ID was already used for a different assignment.")
             cur.execute(
                 """INSERT INTO nexora_council_work_events
                    (event_id, assignment_ref, event_type, resulting_status, note, evidence_refs)
