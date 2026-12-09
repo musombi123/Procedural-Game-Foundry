@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.nexora_workspace.council_gateway import (
     _require_service_signature,
+    _execution_domain,
     _signature,
     CouncilAssignment,
     FoundryWorkEvent,
@@ -78,3 +79,23 @@ def test_gateway_uses_service_auth_instead_of_nexora_end_user_auth(monkeypatch):
     # 503 proves the request reached the HMAC route guard. A 401 would mean
     # the global NEXORA account middleware incorrectly blocked service auth.
     assert response.status_code == 503
+
+@pytest.mark.parametrize("seat,domain", [
+    ("engine","runtime_engine_and_performance"),
+    ("gameplay","gameplay_systems_and_playtesting"),
+    ("art-world","art_assets_and_world_quality"),
+    ("ai-npc","npc_behaviour_and_dialogue"),
+    ("platform","creator_platform_and_release_pipeline"),
+    ("research","technical_research_and_validation"),
+])
+def test_permanent_seats_map_to_productive_foundry_domains(seat, domain):
+    payload = CouncilAssignment(
+        assignment_ref="NXC-001", responsibility_ref="RESP-001", responsibility_version=1,
+        title="Deliver a scoped work package", purpose="Test the responsibility mapping.",
+        deliverable="A reviewed engineering artifact", acceptance_criteria="Evidence is independently reviewed.",
+        scope_description="A bounded Foundry workstream", organisational_level=2,
+        responsibility_class="permanent_seat", parent_seat_slug=seat,
+        accountable_owner_ref="1", assignee_ref="2", reviewer_ref="3",
+        authority_basis_reference="CHAIR-RESOLUTION",
+    )
+    assert _execution_domain(payload) == domain
