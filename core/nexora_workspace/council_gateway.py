@@ -30,6 +30,21 @@ _ALLOWED_EVENTS = {
     "work_reopened": "in_progress",
 }
 
+# Stable execution domains keep each protected Council seat tied to actual
+# Foundry engineering work. Level 3 specialist assignments inherit the parent.
+_EXECUTION_DOMAINS = {
+    "engine": "runtime_engine_and_performance",
+    "gameplay": "gameplay_systems_and_playtesting",
+    "art-world": "art_assets_and_world_quality",
+    "ai-npc": "npc_behaviour_and_dialogue",
+    "platform": "creator_platform_and_release_pipeline",
+    "research": "technical_research_and_validation",
+}
+
+
+def _execution_domain(payload: CouncilAssignment) -> str:
+    return _EXECUTION_DOMAINS.get(payload.parent_seat_slug or "", "cross_functional_foundry_work")
+
 
 class CouncilAssignment(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -164,6 +179,7 @@ async def receive_council_assignment(request: Request):
     except Exception as exc:
         raise HTTPException(422, "Invalid Council assignment payload.") from exc
     data = payload.model_dump(mode="json")
+    data["execution_domain"] = _execution_domain(payload)
     conn = _connect()
     try:
         _ensure_schema(conn)
@@ -180,7 +196,7 @@ async def receive_council_assignment(request: Request):
                 if stored != data:
                     raise HTTPException(409, "Assignment reference already exists with different content.")
                 conn.commit()
-                return {"assignment_ref": payload.assignment_ref, "status": existing[1], "duplicate": True}
+                return {"assignment_ref": payload.assignment_ref, "status": existing[1], "execution_domain": stored.get("execution_domain", "cross_functional_foundry_work"), "duplicate": True}
             cur.execute(
                 """INSERT INTO nexora_council_assignments
                    (assignment_ref, responsibility_ref, responsibility_version, status, payload)
@@ -188,7 +204,7 @@ async def receive_council_assignment(request: Request):
                 (payload.assignment_ref, payload.responsibility_ref, payload.responsibility_version, json.dumps(data)),
             )
         conn.commit()
-        return {"assignment_ref": payload.assignment_ref, "status": "queued", "duplicate": False}
+        return {"assignment_ref": payload.assignment_ref, "status": "queued", "execution_domain": data["execution_domain"], "duplicate": False}
     except HTTPException:
         conn.rollback()
         raise
