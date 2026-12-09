@@ -272,6 +272,12 @@ async def nexora_identity_and_project_scope(request: Request, call_next):
     if not LOCAL_AGENT_MODE and is_local_compute_only_request(request.method, path):
         return JSONResponse(local_compute_block_payload(), status_code=409)
 
+    # High Council gateway routes use their own timestamped HMAC service
+    # authentication. Do not require a NEXORA end-user bearer token here;
+    # each route verifies the shared-secret signature before touching data.
+    if path.startswith("/api/v1/council/"):
+        return await call_next(request)
+
     if not path.startswith("/api/") or path in {"/api/capabilities"}:
         return await call_next(request)
     if path in _PUBLIC_AUTH_PATHS:
