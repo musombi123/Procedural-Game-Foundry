@@ -59,3 +59,12 @@ def test_event_requires_a_long_shared_secret(monkeypatch):
         assert error.value.status_code == 503
     import asyncio
     asyncio.run(run())
+
+def test_submitted_work_requires_evidence_reference():
+    with pytest.raises(Exception):
+        FoundryWorkEvent(event_type="work_submitted", note="Ready for review")
+    assert FoundryWorkEvent(
+        event_type="work_submitted",
+        note="Ready for review",
+        evidence_refs=["https://github.com/musombi123/Procedural-Game-Foundry/pull/78"],
+    )
