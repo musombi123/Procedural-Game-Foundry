@@ -42,7 +42,7 @@ _EXECUTION_DOMAINS = {
 }
 
 
-def _execution_domain(payload: CouncilAssignment) -> str:
+def _execution_domain(payload) -> str:
     return _EXECUTION_DOMAINS.get(payload.parent_seat_slug or "", "cross_functional_foundry_work")
 
 
