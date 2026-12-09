@@ -68,3 +68,13 @@ def test_submitted_work_requires_evidence_reference():
         note="Ready for review",
         evidence_refs=["https://github.com/musombi123/Procedural-Game-Foundry/pull/78"],
     )
+
+def test_gateway_uses_service_auth_instead_of_nexora_end_user_auth(monkeypatch):
+    import services.api.main as api
+
+    monkeypatch.setattr(api, "AUTH_REQUIRED", True)
+    monkeypatch.setenv("NEXORA_COUNCIL_INTEGRATION_SECRET", "too-short")
+    response = TestClient(api.app).get("/api/v1/council/assignments")
+    # 503 proves the request reached the HMAC route guard. A 401 would mean
+    # the global NEXORA account middleware incorrectly blocked service auth.
+    assert response.status_code == 503
