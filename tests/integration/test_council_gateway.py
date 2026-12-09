@@ -42,7 +42,10 @@ def test_assignment_rejects_extra_fields():
 
 def test_event_types_never_allow_council_acceptance():
     for event_type in ("work_started", "work_blocked", "work_resumed", "work_submitted", "work_reopened"):
-        assert FoundryWorkEvent(event_type=event_type, note="Evidence recorded")
+        payload = {"event_type": event_type, "note": "Evidence recorded"}
+        if event_type == "work_submitted":
+            payload["evidence_refs"] = ["https://github.com/musombi123/Procedural-Game-Foundry/pull/78"]
+        assert FoundryWorkEvent(**payload)
     with pytest.raises(Exception):
         FoundryWorkEvent(event_type="work_accepted", note="Accepted")
 
