@@ -137,7 +137,8 @@ def _ensure_schema(conn) -> None:
         """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS nexora_council_work_events (
-                event_id TEXT PRIMARY KEY,
+                id BIGSERIAL PRIMARY KEY,
+                event_id TEXT NOT NULL UNIQUE,
                 assignment_ref TEXT NOT NULL REFERENCES nexora_council_assignments(assignment_ref),
                 event_type TEXT NOT NULL,
                 resulting_status TEXT NOT NULL,
@@ -253,7 +254,7 @@ async def record_foundry_work_event(assignment_ref: str, request: Request):
                 """INSERT INTO nexora_council_work_events
                    (event_id, assignment_ref, event_type, resulting_status, note, evidence_refs)
                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                   ON CONFLICT (event_id) DO NOTHING RETURNING event_id""",
+                   ON CONFLICT (event_id) DO NOTHING RETURNING id""",
                 (event.event_id, assignment_ref, event.event_type, resulting_status, event.note, json.dumps(event.evidence_refs)),
             )
             inserted = cur.fetchone()
@@ -264,6 +265,7 @@ async def record_foundry_work_event(assignment_ref: str, request: Request):
                 )
         conn.commit()
         return {"assignment_ref": assignment_ref, "event_id": event.event_id,
+                "event_sequence": inserted[0] if inserted else None,
                 "status": resulting_status if inserted else assignment[0],
                 "duplicate": inserted is None,
                 "acceptance_decision": "reserved_to_high_council"}
@@ -273,5 +275,37 @@ async def record_foundry_work_event(assignment_ref: str, request: Request):
     except Exception as exc:
         conn.rollback()
         raise HTTPException(503, "Could not persist the Foundry work event.") from exc
+    finally:
+        release_connection(conn)
+
+
+
+@router.get("/events")
+async def list_foundry_events(request: Request, after_id: int = 0, limit: int = 100):
+    """Return append-only execution events for Council reconciliation."""
+    await _require_service_signature(request, b"")
+    limit = max(1, min(250, limit))
+    conn = _connect()
+    try:
+        _ensure_schema(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, event_id, assignment_ref, event_type, resulting_status,
+                          note, evidence_refs, created_at
+                   FROM nexora_council_work_events WHERE id > %s ORDER BY id ASC LIMIT %s""",
+                (max(0, after_id), limit),
+            )
+            rows = cur.fetchall()
+        conn.commit()
+        return {"events": [{
+            "id": row[0], "event_id": row[1], "assignment_ref": row[2],
+            "event_type": row[3], "status": row[4], "note": row[5],
+            "evidence_refs": row[6], "created_at": row[7].isoformat(),
+        } for row in rows]}
+    except Exception as exc:
+        conn.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(503, "Could not read the Foundry event journal.") from exc
     finally:
         release_connection(conn)
