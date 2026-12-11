@@ -179,3 +179,20 @@
 .pc-bond-details{display:grid;gap:4px;margin-top:10px;padding-top:9px;border-top:1px solid #293d57;color:#c7d8f0;font-size:9px}.pc-bond-details span{color:#a9bedc;font:9px "DM Mono",monospace}.pc-bond-details small{color:#8398b6;font-size:8px}
 @media(max-width:780px){.project-checklist{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:440px){.project-checklist{grid-template-columns:1fr}}
+
+
+/* IDEVANCE Game Foundry responsive workspace: phone, tablet and desktop */
+@media(max-width:780px){
+ .app-shell{display:block;grid-template-columns:minmax(0,1fr)}
+ .sidebar{position:sticky;top:0;z-index:40;width:100%;height:auto;min-height:0;padding:10px 12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;background:#0a1120ee;backdrop-filter:blur(14px)}
+ .brand{grid-column:1/-1;padding:0 5px 7px}.side-label,.sidebar-bottom{display:none}.side-link{min-width:0;justify-content:center;padding:9px 6px;font-size:10px;gap:6px}.side-link span{width:auto}
+ .main-pane{max-width:none;padding:22px clamp(12px,3vw,24px) 20px}.topbar{align-items:flex-start;flex-direction:column;gap:10px}.top-actions{width:100%;flex-wrap:wrap}.connection{max-width:none;text-align:left}
+ .welcome-card{min-height:0;padding:24px;gap:14px}.planet-art{width:130px;height:130px}.editor-layout{grid-template-columns:minmax(0,1fr)}.inspector{order:2}.world-canvas,.world-canvas canvas{min-height:420px}
+ .launch-card{align-items:stretch;flex-direction:column}.launch-actions{display:grid;grid-template-columns:1fr}.launch-actions .button{width:100%}.project-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))}
+ .editor-toolbar,.toolbar-right{flex-wrap:wrap;gap:8px}.toolbar-right .button{flex:1 1 auto}.project-checklist{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:520px){
+ .main-pane{padding:16px 11px 18px}.topbar h1{font-size:clamp(24px,8vw,34px)}.welcome-card{display:block;padding:20px;margin:18px 0 24px}.welcome-card h2{font-size:clamp(27px,8vw,36px)}.planet-art{width:96px;height:96px;margin:16px auto 0}
+ .sidebar{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.brand{grid-column:1/-1}.side-link{justify-content:flex-start;padding:9px 10px}.world-canvas,.world-canvas canvas{min-height:340px}.editor-layout{gap:10px}.inspector{min-width:0}.field-pair{grid-template-columns:1fr}.create-row{flex-direction:column}.create-row input{width:100%}.project-checklist{grid-template-columns:1fr}.section-heading{align-items:flex-start;flex-direction:column;gap:10px}.section-heading .button{width:100%}.production-page-heading{gap:12px}.production-page-actions{display:grid;grid-template-columns:1fr;width:100%}.production-page-actions .button{width:100%}
+}
+@media(hover:none){.button:hover:not(:disabled){transform:none}}
