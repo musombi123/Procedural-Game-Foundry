@@ -31,6 +31,7 @@ from core.execution_policy import is_local_compute_only_request, local_compute_b
 from services.worker.local_security import verify_local_access_token
 from services.worker.workload_guard import require_device_profile
 from core.nexora_workspace.db import close_pool, get_connection, release_connection
+from core.nexora_workspace.council_gateway import router as council_gateway_router
 
 # Render is always a hosted control plane. Even an accidental environment
 # variable must never promote the cloud process into a local compute worker.
@@ -41,6 +42,7 @@ DATA = Path(os.environ.get("PGF_DATA_DIR", ".pgf-data")).resolve()
 manager = ProjectManager(DATA / "projects")
 jobs = JobRegistry()
 app = FastAPI(title="Procedural Game Foundry API", version="0.2.0", description="Model-free local-first game creation service")
+app.include_router(council_gateway_router)
 
 @app.on_event("shutdown")
 async def close_nexora_database_pool() -> None:
@@ -269,6 +271,12 @@ async def nexora_identity_and_project_scope(request: Request, call_next):
     # rejected here unless this exact process is the creator's loopback agent.
     if not LOCAL_AGENT_MODE and is_local_compute_only_request(request.method, path):
         return JSONResponse(local_compute_block_payload(), status_code=409)
+
+    # High Council gateway routes use their own timestamped HMAC service
+    # authentication. Do not require a NEXORA end-user bearer token here;
+    # each route verifies the shared-secret signature before touching data.
+    if path.startswith("/api/v1/council/"):
+        return await call_next(request)
 
     if not path.startswith("/api/") or path in {"/api/capabilities"}:
         return await call_next(request)
