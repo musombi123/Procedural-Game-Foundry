@@ -19,3 +19,7 @@ export const IDEVANCE_TOUR: TourStep[] = [
   { id: "export", title: "Monetization and release", body: "Monetization settings are available for each project. The durable cloud finished-game publishing service is not enabled yet, so do not mistake a local export for a hosted release.", target: '[data-tour="monetization"]' },
   { id: "help", title: "Help and shortcuts", body: "Use Help & Shortcuts to replay this tour and review keyboard controls. You are ready to start creating.", target: '[data-tour="help-nav"]' }
 ];
+
+// Backward-compatible code exports: internal imports retain their established symbols.
+export const NEXORA_TOUR_VERSION = IDEVANCE_TOUR_VERSION;
+export const NEXORA_TOUR = IDEVANCE_TOUR;
