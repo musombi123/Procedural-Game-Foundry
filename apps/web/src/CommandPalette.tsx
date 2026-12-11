@@ -24,7 +24,7 @@ export default function CommandPalette({ selected, onNavigate, onHelp, onClose }
     if (event.key === "Escape") onClose();
   }
   return <div className="command-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="command-dialog" role="dialog" aria-modal="true" aria-label="NEXORA command palette">
+    <section className="command-dialog" role="dialog" aria-modal="true" aria-label="IDEVANCE command palette">
       <input autoFocus value={query} onChange={event => setQuery(event.target.value)} onKeyDown={onKey} placeholder="Search tools, assets, levels or settings…" aria-label="Search commands"/>
       <div className="command-results">{commands.map((command, index) => <button key={command.label} disabled={command.disabled} className={index === active ? "active" : ""} onMouseEnter={() => setActive(index)} onClick={() => { command.run(); onClose(); }}><span><b>{command.label}</b><small>{command.detail}</small></span><kbd>↵</kbd></button>)}{!commands.length && <p>No matching commands.</p>}</div>
       <footer><span>↑ ↓ Navigate</span><span>Enter Open</span><span>Esc Close</span></footer>
